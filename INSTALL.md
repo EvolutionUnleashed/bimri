@@ -110,7 +110,7 @@ two paths to its ignore rules explicitly.
    live copies, review them, preserve any owner instructions outside the
    markers, and keep just one paired BIMRI block. Retry the same install command.
 
-   If a 5.2.1 install was interrupted and an adapter changed afterwards,
+   If a 5.2.1 or later install was interrupted and an adapter changed afterwards,
    recovery identifies the file and its original backup. Copy your edits
    somewhere safe before restoring the recorded original and retrying.
    For an interrupted older installer that recorded only the original hash,
@@ -140,9 +140,9 @@ two paths to its ignore rules explicitly.
 7. Run `<verified-python> bimri-engine.py doctor --read-only` from the updated
    target when you need to repeat the non-mutating audit. Use normal
    `doctor` only when repair-capable validation is intended, with one
-   exception: after updating a v5.1.x or v5.2.0 store, run normal `doctor` once from
+   exception: after updating a v5.1.x, v5.2.0 or v5.2.1 store, run normal `doctor` once from
    the updated target. This full audit establishes the first checkpoint
-   under `5.2.1-authority-1`. Allow time for the populated store to be
+   under `5.2.2-authority-1`. Allow time for the populated store to be
    checked. If doctor reports an interrupted legacy operation, use its named
    run and recovery instruction under that run owner's authority.
 8. Confirm the installer wrote both local binding records above; never commit

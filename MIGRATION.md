@@ -1,6 +1,6 @@
 # BIMRI Migration
 
-## Upgrading from 5.1.x or 5.2.0 to 5.2.1
+## Upgrading from 5.1.x, 5.2.0 or 5.2.1 to 5.2.2
 
 Stop old writers and take a complete external snapshot of the project memory
 and installed engine. Run the candidate installer with `--quiescent` from
@@ -13,6 +13,14 @@ format to 5.2.1. That includes a new save ticket (including an unchanged or stal
 close, resolution, owner cleanup, or moving a pattern to cold storage. The
 5.1.2 and 5.2.0 engines then report `unsupported BIMRI state version: 5.2.1`. Restore
 the entire pre-update snapshot to return to the older engine.
+
+A 5.2.1 store keeps state format 5.2.1, so the 5.2.1 engine does not refuse it
+at the state version after 5.2.2 has saved. It rejects the save tickets and
+proposal receipts that 5.2.2 stamps with its own release. Its exact reads and
+doctor report `authority recovery is required`, and its doctor asks for 5.2.2
+save tickets to be moved aside. Those records are not damaged: do not
+quarantine them or move them. Restore the entire pre-update snapshot to
+return to 5.2.1.
 
 Check both instruction files before cutover. An unpaired marker or extra
 protocol heading stops the installer. Keep owner text outside the managed

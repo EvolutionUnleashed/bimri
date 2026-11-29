@@ -278,7 +278,7 @@ class V520Step10Test(unittest.TestCase):
         Pattern score: 1 (emerging) x 0.1 (evidence run 365 days old) = 0.1.
         Neighbour: importance 1 x 1.0 x 2.0 (confirmed) x 1.25 (user) = 2.5.
         ``fixture_engine`` writes the pattern and the neighbour (the 5.1.2
-        engine for the one-way test); the pressure admission is always 5.2.1.
+        engine for the one-way test); the pressure admission is always 5.2.2.
         """
         pattern_key = "pattern.stale-signal"
         neighbour_key = "notes.fresh-neighbour"

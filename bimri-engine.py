@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-BIMRI Engine v5.2.1 (authority store v5.1.0; state v5.2.1; hot grammar v5.0.2)
+BIMRI Engine v5.2.2 (authority store v5.1.0; state v5.2.1; hot grammar v5.0.2)
 Portable, human-governed memory for local agents.
 
 The shared memory is a generated Markdown view. Agents work in independent
@@ -56,7 +56,8 @@ except ImportError:  # pragma: no cover
     msvcrt = None
 
 
-ENGINE_VERSION = "5.2.1"
+ENGINE_VERSION = "5.2.2"
+V5_2_1_ENGINE_VERSION = "5.2.1"
 V5_2_0_ENGINE_VERSION = "5.2.0"
 V5_1_0_ENGINE_VERSION = "5.1.0"
 V5_1_1_ENGINE_VERSION = "5.1.1"
@@ -126,12 +127,17 @@ PRIOR_EVIDENCE_INVALID_PREFIX = "prior audit manifest evidence is invalid"
 # 5.2.0 binds a facts generation and the full-audit time into a schema-2
 # checkpoint, so a verdict an earlier engine published no longer proves what
 # this engine requires; every existing checkpoint re-proves once.
-AUTHORITY_POLICY_VERSION = "5.2.1-authority-1"
+AUTHORITY_POLICY_VERSION = "5.2.2-authority-1"
 # Sealed checkpoints older engines wrote stay readable as comparison evidence
 # inside transition markers and blocked records, never as a current verdict.
 PRIOR_AUDIT_POLICY_PAIRS = frozenset({
     (V5_1_1_ENGINE_VERSION, "5.1.1-authority-1"),
     (V5_1_2_ENGINE_VERSION, "5.1.2-authority-1"),
+})
+# The schema-2 seals of earlier 5.2 releases, under the same rule.
+PRIOR_SCHEMA_TWO_POLICY_PAIRS = frozenset({
+    (V5_2_0_ENGINE_VERSION, "5.2.0-authority-1"),
+    (V5_2_1_ENGINE_VERSION, "5.2.1-authority-1"),
 })
 AUDIT_WITNESS_SCHEMA_1_FIELDS = frozenset({
     "witness_schema", "engine_version", "memory_format_version",
@@ -5094,11 +5100,11 @@ def audit_witness_schema(witness):
 def validate_sealed_audit_witness_record(witness, allow_prior_policy=False):
     """Validate a checkpoint, optionally retaining known prior recovery evidence.
 
-    A schema-1 seal from v5.1.1 or v5.1.2 remains evidence of an interrupted
-    operation or quarantine. It never satisfies the current read policy; only
-    a full audit can do that. The current verdict is schema 2 under the
-    current engine/policy triple. Unknown engine/policy pairs remain invalid
-    even on the recovery path.
+    A schema-1 seal from v5.1.1 or v5.1.2, or a schema-2 seal from v5.2.0 or
+    v5.2.1, remains evidence of an interrupted operation or quarantine. It
+    never satisfies the current read policy; only a full audit can do that.
+    The current verdict is schema 2 under the current engine/policy triple.
+    Unknown engine/policy pairs remain invalid even on the recovery path.
     """
     try:
         schema = audit_witness_schema(witness)
@@ -5116,8 +5122,10 @@ def validate_sealed_audit_witness_record(witness, allow_prior_policy=False):
         if schema == AUDIT_WITNESS_SCHEMA:
             prior_schema_two = (
                 allow_prior_policy
-                and witness.get("engine_version") == V5_2_0_ENGINE_VERSION
-                and witness.get("policy_version") == "5.2.0-authority-1"
+                and (
+                    witness.get("engine_version"),
+                    witness.get("policy_version"),
+                ) in PRIOR_SCHEMA_TWO_POLICY_PAIRS
             )
             if not (audit_witness_uses_current_policy(witness) or prior_schema_two):
                 return None
@@ -11780,6 +11788,7 @@ def validate_proposal(
             raise BimriError("proposal preflight receipt fields are invalid.")
         accepted_receipt_engines = {
             ENGINE_VERSION,
+            V5_2_1_ENGINE_VERSION,
             V5_2_0_ENGINE_VERSION,
             V5_1_2_ENGINE_VERSION,
             V5_1_1_ENGINE_VERSION,
@@ -11947,6 +11956,7 @@ def validate_decision(decision, proposal_id):
         clean_scalar(decision.get("summary"), "abandoned decision summary", 1000)
         if decision.get("engine_release") not in {
             ENGINE_VERSION,
+            V5_2_1_ENGINE_VERSION,
             V5_2_0_ENGINE_VERSION,
             V5_1_2_ENGINE_VERSION,
             V5_1_1_ENGINE_VERSION,
@@ -16053,6 +16063,7 @@ def validate_save_ticket(paths, record, expected_id, directory):
         raise BimriError("save ticket BIMRI version is invalid.")
     if record["engine_release"] not in {
         ENGINE_VERSION,
+        V5_2_1_ENGINE_VERSION,
         V5_2_0_ENGINE_VERSION,
         V5_1_2_ENGINE_VERSION,
         V5_1_1_ENGINE_VERSION,
@@ -17288,14 +17299,15 @@ def resume_save_preflight(paths, state, ticket, marker):
             f"its observation is now {verdict} under the live marker",
         ))
     proposal = payload["proposal"]
-    # An interrupted 5.2.0 marker binds the exact proposal bytes, including
-    # the preflight receipt's producer. A ticket may also have been replanned
-    # by this release before the marker was written. Try the old producer
-    # only when its bytes reproduce the already-sealed digest.
-    if (ticket["engine_release"] == V5_2_0_ENGINE_VERSION
+    # An interrupted 5.2.0 or 5.2.1 marker binds the exact proposal bytes,
+    # including the preflight receipt's producer. A ticket may also have been
+    # replanned by this release before the marker was written. Try the old
+    # producer only when its bytes reproduce the already-sealed digest.
+    producer = ticket["engine_release"]
+    if (producer in {V5_2_0_ENGINE_VERSION, V5_2_1_ENGINE_VERSION}
             and sha256_text(proposal_file_text(proposal)) != ticket["proposal_sha256"]):
         historical = copy.deepcopy(proposal)
-        historical["preflight_receipt"]["engine_release"] = V5_2_0_ENGINE_VERSION
+        historical["preflight_receipt"]["engine_release"] = producer
         if sha256_text(proposal_file_text(historical)) == ticket["proposal_sha256"]:
             return historical
     return proposal
@@ -25945,6 +25957,9 @@ def code_update_receipt_identity(manifest):
         (V5_1_2_ENGINE_VERSION, MEMORY_FORMAT_VERSION),
         (V5_2_0_ENGINE_VERSION, PRIOR_STATE_FORMAT_VERSION),
         (V5_2_0_ENGINE_VERSION, V5_2_0_STATE_FORMAT_VERSION),
+        (V5_2_1_ENGINE_VERSION, V5_2_0_STATE_FORMAT_VERSION),
+        (V5_2_1_ENGINE_VERSION, PRIOR_STATE_FORMAT_VERSION),
+        (V5_2_1_ENGINE_VERSION, STATE_FORMAT_VERSION),
         (ENGINE_VERSION, V5_2_0_STATE_FORMAT_VERSION),
         (ENGINE_VERSION, PRIOR_STATE_FORMAT_VERSION),
         (ENGINE_VERSION, STATE_FORMAT_VERSION),
@@ -25960,11 +25975,13 @@ def _validate_terminal_code_update_manifest(paths, backup_dir, manifest):
         raise BimriError("completed code-update manifest fields are invalid.")
     status = manifest.get("status")
     historical_target = manifest.get("target")
+    # The target is the folder exactly as the operating system named it. A
+    # folder name may begin or end with a space (macOS allows both), so edge
+    # whitespace is part of a real path and never a reason to refuse it.
     if (
         not isinstance(historical_target, str)
         or not historical_target
         or len(historical_target) > 4096
-        or historical_target != historical_target.strip()
         or any(ord(character) < 32 for character in historical_target)
     ):
         raise BimriError("completed code-update target is invalid.")
@@ -26190,8 +26207,9 @@ def check_rollback_adapters(paths, policy, backup_dir, manifest):
             continue
         if planned is not None and current == planned[name]:
             continue
-        if planned is None and manifest["engine_release"] != ENGINE_VERSION and current:
-            # Older receipts lack post-install hashes. Keep the exact observed
+        if (planned is None and current
+                and manifest["engine_release"] not in {V5_2_1_ENGINE_VERSION, ENGINE_VERSION}):
+            # Receipts older than 5.2.1 lack post-install hashes. Keep the exact observed
             # file outside the project instructions before replaying rollback.
             retained = backup_dir / "observed-adapters" / current / name
             policy.copy(path, retained)

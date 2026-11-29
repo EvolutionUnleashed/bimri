@@ -50,6 +50,8 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 ENGINE = REPOSITORY / "bimri-engine.py"
 CRASH_WORKER = REPOSITORY / "tests" / "crash_worker.py"
 PRIOR_RELEASE_COMMIT = "2c936ec"
+# The 5.2.1 release; its engine is byte-identical through 02176fa.
+PRIOR_521_COMMIT = "db4abf7e8e8e74995350f3636a935bfd13978251"
 RUN_RE = re.compile(r"BIMRI RUN HANDLE: (R\d{6})")
 PROPOSAL_RE = re.compile(r"\bR\d{6}-Q\d{3}\b")
 HASH_RE = re.compile(r"^[0-9a-f]{64}$")
@@ -523,11 +525,11 @@ class V520Step1Test(unittest.TestCase):
             cls._prior_releases[commit] = engine
         return cls._prior_releases[commit]
 
-    def save_under_520(self, old, key):
+    def save_under_520(self, old, key, text="Original 5.2.0 statement."):
         missing = self.cli("get", "--key", key, "--json", engine=old, check=False)
         self.assertEqual(missing.returncode, 1, missing.stdout + missing.stderr)
         return ["save", "--request", key, "--key", key, "--new-subject", "--tier",
-                "2", "--text", "Original 5.2.0 statement.", "--observed",
+                "2", "--text", text, "--observed",
                 json.loads(missing.stdout)["token"], "--json"]
 
     def test_521_installs_over_520_and_preserves_completed_request_identity(self):
@@ -614,6 +616,89 @@ class V520Step1Test(unittest.TestCase):
         self.assertEqual(stopped.returncode, 110, stopped.stdout + stopped.stderr)
         frozen = json.loads(self.marker_path().read_bytes())["scope"]["completion"]["witness"]
         self.assertEqual(frozen["engine_version"], "5.2.0")
+        head = self.state()["head_revision"]
+        drift = self.root / ".bimri" / "audit-drift"
+        original_receipts = list(drift.glob("*.json"))
+        result = json.loads(self.cli(*args).stdout)
+        self.assertEqual(result["result"], "accepted")
+        self.assertTrue(result["replayed"])
+        self.assertFalse(self.marker_path().exists())
+        self.assertEqual(self.state()["head_revision"], head)
+        self.assertEqual(list(drift.glob("*.json")), original_receipts)
+        self.assertIn("PASSED", self.cli("doctor", "--read-only").stdout)
+
+    # ---- 5.2.2 over 5.2.1 (the state format stays 5.2.1) ------------------
+
+    def test_522_installs_over_521_and_preserves_completed_request_identity(self):
+        old = self.prior_engine("5.2.1", PRIOR_521_COMMIT)
+        self.root.mkdir()
+        self.install(self.root, engine=old)
+        args = self.save_under_520(old, "compat.completed", "Original 5.2.1 statement.")
+        original = json.loads(self.cli(*args, engine=old).stdout)
+        self.install(self.root, "--quiescent", engine=old)
+        before = protected_tree_snapshot(self.root)
+        for _ in range(2):
+            self.install(self.root, "--quiescent")
+            self.assertEqual(before, protected_tree_snapshot(self.root))
+        self.assertEqual(
+            [(r["engine_release"], r["memory_format"]) for r in self.receipts(self.root)],
+            [("5.2.1", "5.2.1"), ("5.2.2", "5.2.1"), ("5.2.2", "5.2.1")],
+        )
+        self.cli("start", "--json")
+        replay = json.loads(self.cli(*args).stdout)
+        self.assertTrue(replay["replayed"])
+        for field in ("token", "proposal", "run", "revision", "decision"):
+            self.assertEqual(replay[field], original[field])
+        args = self.save_under_520(ENGINE, "compat.next", "First 5.2.2 statement.")
+        saved = json.loads(self.cli(*args).stdout)
+        self.assertEqual(saved["result"], "accepted")
+        self.assertEqual(self.state()["bimri_version"], "5.2.1")
+        self.assertEqual(self.proposal(saved["proposal"])["preflight_receipt"]["engine_release"],
+                         "5.2.2")
+        self.assertIn("PASSED", self.cli("doctor", "--read-only").stdout)
+
+    def test_522_completes_interrupted_521_save_without_reallocating(self):
+        old = self.prior_engine("5.2.1", PRIOR_521_COMMIT)
+        for mode, expected_exit in (("save_crash_after_epoch", 123),
+                                    ("save_crash_after_proposal", 124)):
+            with self.subTest(mode=mode):
+                self.root = self.workspace / mode
+                self.root.mkdir()
+                self.install(self.root, engine=old)
+                args = self.save_under_520(old, "compat.interrupted", "Original 5.2.1 statement.")
+                stopped = subprocess.run(
+                    [sys.executable, str(REPOSITORY / "tests" / "crash_worker.py"),
+                     str(old), mode, str(self.root)] + args,
+                    capture_output=True, text=True, encoding="utf-8", timeout=60)
+                self.assertEqual(stopped.returncode, expected_exit, stopped.stdout + stopped.stderr)
+                ticket = json.loads((self.root / ".bimri" / "saves" / "open" /
+                                     "compat.interrupted.json").read_text("utf-8"))
+                self.assertEqual(ticket["engine_release"], "5.2.1")
+                result = json.loads(self.cli(*args).stdout)
+                self.assertEqual(result["result"], "accepted")
+                self.assertEqual(result["proposal"], ticket["proposal_id"])
+                self.assertEqual(result["run"], ticket["run_id"])
+                self.assertEqual(
+                    self.proposal(result["proposal"])["preflight_receipt"]["engine_release"],
+                    "5.2.1",
+                )
+                self.assertTrue(json.loads(self.cli(*args).stdout)["replayed"])
+                self.assertIn("PASSED", self.cli("doctor", "--read-only").stdout)
+                self.assertEqual(1, len(list((self.root / ".bimri" / "proposals").glob("*.json"))))
+
+    def test_522_republishes_exact_frozen_521_witness_before_current_policy_audit(self):
+        old = self.prior_engine("5.2.1", PRIOR_521_COMMIT)
+        self.root.mkdir()
+        self.install(self.root, engine=old)
+        args = self.save_under_520(old, "compat.frozen", "Original 5.2.1 statement.")
+        stopped = subprocess.run(
+            [sys.executable, str(REPOSITORY / "tests" / "crash_worker.py"),
+             str(old), "witness_crash_before_replace", str(self.root)] + args,
+            capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(stopped.returncode, 110, stopped.stdout + stopped.stderr)
+        frozen = json.loads(self.marker_path().read_bytes())["scope"]["completion"]["witness"]
+        self.assertEqual(frozen["engine_version"], "5.2.1")
+        self.assertEqual(frozen["policy_version"], "5.2.1-authority-1")
         head = self.state()["head_revision"]
         drift = self.root / ".bimri" / "audit-drift"
         original_receipts = list(drift.glob("*.json"))
@@ -762,9 +847,9 @@ class V520Step1Test(unittest.TestCase):
         """D2.3 / DESIGN 2.5: the nineteen-field schema-2 verdict."""
         self.assertEqual(set(witness), WITNESS_FIELDS_V2)
         self.assertEqual(witness["witness_schema"], 2)
-        self.assertEqual(witness["engine_version"], "5.2.1")
+        self.assertEqual(witness["engine_version"], "5.2.2")
         self.assertEqual(witness["memory_format_version"], "5.1.0")
-        self.assertEqual(witness["policy_version"], "5.2.1-authority-1")
+        self.assertEqual(witness["policy_version"], "5.2.2-authority-1")
         self.assertEqual(witness["witness_hash"], record_seal(witness, "witness_hash"))
         self.assertRegex(witness["facts_hash"], HASH_RE)
         self.assertIn(witness["audit_origin"], {"full", "scoped", "lifecycle"})
@@ -873,13 +958,15 @@ class V520Step1Test(unittest.TestCase):
         # MEMORY_FORMAT_VERSION and COMPATIBLE_ARTIFACT_VERSIONS do not, so
         # every artifact switch keeps 5.1.0 (risk: "the version cascade").
         engine = self.load_engine("constants")
-        self.assertEqual(engine.ENGINE_VERSION, "5.2.1")
+        self.assertEqual(engine.ENGINE_VERSION, "5.2.2")
+        self.assertEqual(engine.V5_2_1_ENGINE_VERSION, "5.2.1")
+        self.assertEqual(engine.V5_2_0_ENGINE_VERSION, "5.2.0")
         self.assertEqual(engine.V5_1_2_ENGINE_VERSION, "5.1.2")
         self.assertEqual(engine.V5_1_1_ENGINE_VERSION, "5.1.1")
         self.assertEqual(engine.V5_1_0_ENGINE_VERSION, "5.1.0")
         self.assertEqual(engine.STATE_FORMAT_VERSION, "5.2.1")
         self.assertEqual(set(engine.READABLE_STATE_VERSIONS), {"5.1.0", "5.2.0", "5.2.1"})
-        self.assertEqual(engine.AUTHORITY_POLICY_VERSION, "5.2.1-authority-1")
+        self.assertEqual(engine.AUTHORITY_POLICY_VERSION, "5.2.2-authority-1")
         self.assertEqual(engine.AUDIT_WITNESS_SCHEMA, 2)
         self.assertEqual(engine.AUDIT_FACTS_SCHEMA, 1)
         self.assertEqual(engine.SAVE_TICKET_SCHEMA, 1)
@@ -918,6 +1005,7 @@ class V520Step1Test(unittest.TestCase):
             ("5.2.0", "5.1.0"),
             ("5.2.0", "5.2.0"),
             ("5.2.1", "5.1.0"), ("5.2.1", "5.2.0"), ("5.2.1", "5.2.1"),
+            ("5.2.2", "5.1.0"), ("5.2.2", "5.2.0"), ("5.2.2", "5.2.1"),
         )
         for release, memory in accepted:
             with self.subTest(release=release, memory=memory):
@@ -928,7 +1016,7 @@ class V520Step1Test(unittest.TestCase):
                     (release, memory),
                 )
         for release, memory in (
-            ("5.2.2", "5.1.0"), ("5.2.0", "5.0.2"), ("5.1.2", "5.2.0"),
+            ("5.2.3", "5.1.0"), ("5.2.0", "5.0.2"), ("5.1.2", "5.2.0"),
             ("9.9.9", "5.1.0"),
         ):
             with self.subTest(release=release, memory=memory):
@@ -1076,18 +1164,25 @@ class V520Step1Test(unittest.TestCase):
                         record, allow_prior_policy=True
                     )
                 )
-        prior = resealed(dict(
-            current, engine_version="5.2.0", policy_version="5.2.0-authority-1"
-        ))
-        self.assertIsNone(engine.validate_sealed_audit_witness_record(prior))
-        self.assertIsNotNone(engine.validate_sealed_audit_witness_record(
-            prior, allow_prior_policy=True
-        ))
+        for release in ("5.2.0", "5.2.1"):
+            with self.subTest(prior=release):
+                prior = resealed(dict(
+                    current, engine_version=release,
+                    policy_version=release + "-authority-1",
+                ))
+                self.assertIsNone(engine.validate_sealed_audit_witness_record(prior))
+                self.assertIsNotNone(engine.validate_sealed_audit_witness_record(
+                    prior, allow_prior_policy=True
+                ))
         refused = {
             "schema 1 with prior schema 2 policy": schema_one("5.2.0", "5.2.0-authority-1"),
+            "schema 1 with 5.2.1 schema 2 policy": schema_one("5.2.1", "5.2.1-authority-1"),
+            "schema 2 mixed 5.2 pair": resealed(dict(
+                current, engine_version="5.2.1", policy_version="5.2.0-authority-1"
+            )),
             "schema 1 mixed pair": schema_one("5.1.2", "5.1.1-authority-1"),
             "schema 1 unknown release": schema_one("9.9.9", "5.1.2-authority-1"),
-            "schema 1 current pair": schema_one("5.2.1", "5.2.1-authority-1"),
+            "schema 1 current pair": schema_one("5.2.2", "5.2.2-authority-1"),
             "schema 2 prior pair": resealed(dict(
                 current, engine_version="5.1.2", policy_version="5.1.2-authority-1"
             )),
@@ -1600,7 +1695,7 @@ class V520Step1Test(unittest.TestCase):
         self.assertEqual(self.state()["bimri_version"], "5.2.1")
         record = self.proposal(proposal)
         self.assertEqual(record["bimri_version"], "5.1.0")
-        self.assertEqual(record["preflight_receipt"]["engine_release"], "5.2.1")
+        self.assertEqual(record["preflight_receipt"]["engine_release"], "5.2.2")
 
         self.cli("sync", "--run", writer)
         self.assertEqual(self.state()["bimri_version"], "5.2.1")
@@ -1619,7 +1714,7 @@ class V520Step1Test(unittest.TestCase):
         self.assertEqual(protected_tree_snapshot(other), before)
         self.assertEqual(self.state_bytes(other), state_bytes)
         self.assertIn(
-            ("5.2.1", "5.1.0"),
+            ("5.2.2", "5.1.0"),
             [(r["engine_release"], r["memory_format"]) for r in self.receipts(other)],
         )
 
@@ -1694,7 +1789,7 @@ class V520Step1Test(unittest.TestCase):
         self.assertEqual(protected_tree_snapshot(self.root), memory)
         self.assertEqual(self.state()["bimri_version"], "5.2.1")
         self.assertIn(
-            ("5.2.1", "5.2.1"),
+            ("5.2.2", "5.2.1"),
             [(r["engine_release"], r["memory_format"]) for r in self.receipts(self.root)],
         )
 
@@ -1732,7 +1827,7 @@ class V520Step1Test(unittest.TestCase):
             )
             installed_files = self.outside_memory_files()
             engine_bytes = self.root.joinpath("bimri-engine.py").read_bytes()
-            self.assertIn(b'ENGINE_VERSION = "5.2.1"', engine_bytes)
+            self.assertIn(b'ENGINE_VERSION = "5.2.2"', engine_bytes)
             result = self.install(self.root, "--quiescent", engine=old, check=False)
             self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
             self.assertIn(STATE_REFUSAL, result.stderr)
@@ -1833,7 +1928,7 @@ class V520Step1Test(unittest.TestCase):
             )
             self.assertEqual(
                 self.proposal(staged, root)["preflight_receipt"]["engine_release"],
-                "5.2.1",
+                "5.2.2",
             )
             self.assertEqual(self.state(root)["bimri_version"], "5.2.1")
             assert_old_engine_refuses(root)

@@ -1,7 +1,7 @@
 # AGENTS.md
 
 <!-- BIMRI:START -->
-## BIMRI Engine v5.2.1 | Authority Format v5.1.0 | State Format v5.2.1 | Hot Grammar v5.0.2
+## BIMRI Engine v5.2.2 | Authority Format v5.1.0 | State Format v5.2.1 | Hot Grammar v5.0.2
 
 This project uses BIMRI portable memory. `bimri.md` is the small, readable
 current state. Full evidence and history live under `.bimri/`.

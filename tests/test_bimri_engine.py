@@ -304,7 +304,7 @@ class BimriCliTest(unittest.TestCase):
         """
         status = self.cli("status", root=root, check=False)
         self.assertIn(status.returncode, (0, 1), status.stdout + status.stderr)
-        self.assertRegex(status.stdout, r"(?m)^BIMRI engine v5\.2\.1 \| ")
+        self.assertRegex(status.stdout, r"(?m)^BIMRI engine v5\.2\.2 \| ")
         doctor = self.cli("doctor", "--read-only", root=root, check=False)
         self.assertEqual(doctor.returncode, 1, doctor.stdout + doctor.stderr)
         self.assertIn("BIMRI doctor (read-only): FAILED", doctor.stdout)
@@ -400,7 +400,7 @@ class BimriCliTest(unittest.TestCase):
             "engine_path": engine_path,
             "host_bound": True,
             "python_executable": python_executable,
-            "version": "5.2.1",
+            "version": "5.2.2",
         })
 
         template = json.loads(
@@ -1009,7 +1009,7 @@ class BimriCliTest(unittest.TestCase):
         receipt = proposal["preflight_receipt"]
         self.assertEqual(proposal["bimri_version"], "5.1.0")
         self.assertEqual(proposal["base_revision"], state["head_revision"])
-        self.assertEqual(receipt["engine_release"], "5.2.1")
+        self.assertEqual(receipt["engine_release"], "5.2.2")
         self.assertEqual(receipt["observed_head_revision"], state["head_revision"])
         self.assertEqual(receipt["observed_head_hash"], state["head_hash"])
         self.assertEqual(receipt["observed_key_hash"], "absent")
@@ -8642,7 +8642,7 @@ class BimriCliTest(unittest.TestCase):
         status = self.cli("status")
         # v5.2 status header (D5.1) names the live state version too.
         self.assertIn(
-            "BIMRI engine v5.2.1 | memory format v5.1.0 | state v5.2.1 | "
+            "BIMRI engine v5.2.2 | memory format v5.1.0 | state v5.2.1 | "
             "revision V000000",
             status.stdout,
         )
@@ -9023,7 +9023,7 @@ class BimriCliTest(unittest.TestCase):
             timeout=60,
         )
 
-        self.assertIn("BIMRI 5.2.1 installed.", result.stdout)
+        self.assertIn("BIMRI 5.2.2 installed.", result.stdout)
         # migrate + sync: a v5.2.0 state (new store, then an authority
         # write); a byte-identical code-only update keeps it at v5.2.0.
         self.assertIn("Existing authority store v5.2.1 verified", result.stdout)
@@ -9033,7 +9033,7 @@ class BimriCliTest(unittest.TestCase):
         runtime = json.loads(
             (bdir / "runtime.local.json").read_text("utf-8")
         )
-        self.assertEqual(runtime["version"], "5.2.1")
+        self.assertEqual(runtime["version"], "5.2.2")
         manifests = list(
             (self.root / ".bimri-update-backups").glob(
                 "*/install-manifest.json"
@@ -9041,7 +9041,7 @@ class BimriCliTest(unittest.TestCase):
         )
         self.assertEqual(len(manifests), 1)
         manifest = json.loads(manifests[0].read_text("utf-8"))
-        self.assertEqual(manifest["engine_release"], "5.2.1")
+        self.assertEqual(manifest["engine_release"], "5.2.2")
         self.assertEqual(manifest["memory_format"], "5.2.1")
         # v5.1.2: a same-format update keeps the stricter code-only-update
         # label, which binds the before and after tree and state digests.

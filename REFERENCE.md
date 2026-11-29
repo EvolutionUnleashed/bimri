@@ -15,7 +15,7 @@ problems go to [GitHub Issues](https://github.com/EvolutionUnleashed/bimri/issue
 | Migrate an older BIMRI store | [`MIGRATION.md`](MIGRATION.md) |
 | Review releases and architecture changes | [`CHANGELOG.md`](CHANGELOG.md) |
 
-The 5.2.1 engine uses authority format v5.1.0. Its writable state is v5.2.1 and the readable
+The 5.2.2 engine uses authority format v5.1.0. Its writable state is v5.2.1 and the readable
 hot-memory grammar remains v5.0.2.
 
 ## Supported AI Agent Runtimes
@@ -312,7 +312,7 @@ validates the selected subject's archive month. Use the `--history` option
 with exact recall for prior generations and held candidates.
 
 The reference engine binds its compact checkpoint, `.bimri/audit-witness.json`,
-to the engine release, authority policy (`5.2.1-authority-1`), accepted head and
+to the engine release, authority policy (`5.2.2-authority-1`), accepted head and
 current state. Detailed inventory evidence lives in `.bimri/audit-manifest.json`.
 The checkpoint represents the last full audit plus subsequent verified engine
 writes. A warm save checks the accepted head and the records its decision

@@ -1840,7 +1840,7 @@ class V511WitnessAndFastPathTest(unittest.TestCase):
         old_record = json.loads(old_path.read_text("utf-8"))
         self.assertEqual(old_record["bimri_version"], "5.1.0")
         self.assertEqual(
-            old_record["preflight_receipt"]["engine_release"], "5.2.1"
+            old_record["preflight_receipt"]["engine_release"], "5.2.2"
         )
         self.witness_path().unlink(missing_ok=True)
         old_record["preflight_receipt"]["engine_release"] = "5.1.0"
@@ -1872,7 +1872,7 @@ class V511WitnessAndFastPathTest(unittest.TestCase):
         )
         self.assertEqual(new_record["bimri_version"], "5.1.0")
         self.assertEqual(
-            new_record["preflight_receipt"]["engine_release"], "5.2.1"
+            new_record["preflight_receipt"]["engine_release"], "5.2.2"
         )
 
     def test_exact_current_parity_and_no_global_record_collection(self):

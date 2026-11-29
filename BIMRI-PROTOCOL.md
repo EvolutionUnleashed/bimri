@@ -1,4 +1,4 @@
-# BIMRI Protocol Release v5.2.1
+# BIMRI Protocol Release v5.2.2
 
 Brief Interaction Memory and Retrieval Intelligence.
 
@@ -6,7 +6,7 @@ This document is the normative protocol for a portable, human-governed BIMRI
 memory folder. `AGENTS.md` is the short runtime adapter. `bimri-engine.py` is
 the reference implementation.
 
-The reference engine is v5.2.1. The mutable state supports v5.1.0, v5.2.0 and v5.2.1.
+The reference engine is v5.2.2. The mutable state supports v5.1.0, v5.2.0 and v5.2.1.
 New authority records retain the v5.1.0 format and the generated Markdown
 retains the v5.0.2 grammar. Frozen artifacts keep their original contracts.
 
@@ -417,10 +417,11 @@ An admitted proposal binds `base_revision` to that current accepted head and
 `base_hash` to the exact keyed line hash, or literal `absent`. It MAY also
 carry one backward-readable `preflight_receipt` containing the engine release
 that created it, accepted-head revision and hash, and observed key hash. The
-v5.2.1 engine stamps new receipts with its own release. It accepts v5.1.0,
-v5.1.1, v5.1.2, v5.2.0 and v5.2.1 receipts. An older engine rejects a receipt
-stamped by a newer release: v5.1.1 rejects v5.1.2-authored receipts and v5.1.0
-rejects both v5.1.1 and v5.1.2. When present, the receipt MUST validate against
+v5.2.2 engine stamps new receipts with its own release. It accepts v5.1.0,
+v5.1.1, v5.1.2, v5.2.0, v5.2.1 and v5.2.2 receipts. An older engine rejects a
+receipt stamped by a newer release: v5.2.1 rejects v5.2.2-authored receipts,
+v5.1.1 rejects v5.1.2-authored receipts and v5.1.0 rejects both v5.1.1 and
+v5.1.2. When present, the receipt MUST validate against
 the named immutable revision before the proposal may create a new concurrent
 conflict. A receipt-less legacy proposal cannot create a new concurrent
 conflict and must be synced and restaged instead. Proposal records remain
@@ -622,7 +623,7 @@ when the immutable preflight receipt and accepted authority prove genuine
 cross-run overlap. Same-run evolution, a run already stale at proposal time,
 capacity, validation, and policy refusal are not owner conflicts.
 
-State format and the rollback window (v5.2.1 reference engine). Authority
+State format and the rollback window (v5.2.2 reference engine). Authority
 artifacts keep the v5.1.0 memory format; `state.json` carries the state
 format. A new store is created at state format v5.2.1. An existing v5.1.0 or v5.2.0
 state advances to v5.2.1 before the first new save ticket is written, including
@@ -634,7 +635,10 @@ staging, a write while unsettled records withhold the checkpoint, or a retry
 under a retained transition marker) moves it in its own state write before
 its first effect. A v5.1.2 or v5.2.0 engine refuses a v5.2.1 state with
 `unsupported BIMRI state version: 5.2.1` before any state, log or authority
-write. A store that 5.2.1 has only read, started, journaled or
+write. Engine v5.2.2 keeps state format v5.2.1, so a v5.2.1 engine reads that
+state but rejects the receipts and save tickets v5.2.2 stamps; only the
+complete pre-update snapshot returns a store to v5.2.1. A store that 5.2.2 has
+only read, started, journaled or
 lifecycle-closed retains its previous state format; the first authority write
 (save, propose, sync, authority close, resolve, recover-run --abandon,
 recover-save, dismiss-held, a Tier 3 cooling) is one-way.
