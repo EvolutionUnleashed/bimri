@@ -640,7 +640,8 @@ class V520Step1Test(unittest.TestCase):
         for _ in range(2):
             self.install(self.root, "--quiescent")
             self.assertEqual(before, protected_tree_snapshot(self.root))
-        self.assertEqual(
+        # Same-second backup names have random suffixes, so their order can vary.
+        self.assertCountEqual(
             [(r["engine_release"], r["memory_format"]) for r in self.receipts(self.root)],
             [("5.2.1", "5.2.1"), ("5.2.2", "5.2.1"), ("5.2.2", "5.2.1")],
         )

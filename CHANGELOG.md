@@ -6,10 +6,10 @@ files are preserved under [`legacy/`](legacy/) and are not current installers.
 ## 5.2.2
 
 - An update accepts an earlier completed update receipt whose project folder
-  name begins or ends with a space, as macOS allows. Engine 5.2.1 refused such
+  name ends with a space, as macOS allows. Engine 5.2.1 refused such
   a receipt with `completed code-update target is invalid` and kept the old
   engine. The recorded folder must still be an absolute, normalized path
-  without `..` or control characters.
+  without `..` path components or control characters in the U+0000–U+001F range.
 - The engine accepts 5.2.1 save tickets, receipts and interrupted saves, and
   each checkpoint re-proves once under `5.2.2-authority-1`. The state format
   stays 5.2.1.
