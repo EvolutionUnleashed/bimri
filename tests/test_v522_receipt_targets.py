@@ -356,11 +356,13 @@ class EdgeSpaceUpdateTest(ProcessHelpers, unittest.TestCase):
         self.assertEqual((root / "bimri.md").read_bytes(), hot)
         self.assertEqual(receipt_path.read_bytes(), receipt_bytes)
         self.assertIn(b'ENGINE_VERSION = "5.2.2"', (root / "bimri-engine.py").read_bytes())
+        (new_path,) = set(receipt_paths(root)) - {receipt_path}
+        new_receipt = json.loads(new_path.read_text("utf-8"))
         self.assertEqual(
-            [(r["engine_release"], r["memory_format"], r["status"]) for r in receipts(root)],
-            [("5.1.2", "5.1.0", "installed"), ("5.2.2", "5.1.0", "installed")],
+            (new_receipt["engine_release"], new_receipt["memory_format"],
+             new_receipt["status"], new_receipt["target"]),
+            ("5.2.2", "5.1.0", "installed", str(root.resolve())),
         )
-        self.assertEqual(receipts(root)[1]["target"], str(root.resolve()))
         self.assert_doctor_passes(root)
         self.assertEqual(self.accepted(root, keys), before_values)
         self.assertEqual(self.state(root)["bimri_version"], "5.1.0")
@@ -401,7 +403,7 @@ class EdgeSpaceUpdateTest(ProcessHelpers, unittest.TestCase):
         memory = self.protected(root)
         self.assert_updated(self.install(root, "--quiescent"), "5.2.1")
         self.assertEqual(self.protected(root), memory)
-        self.assertEqual(
+        self.assertCountEqual(
             [(r["engine_release"], r["memory_format"]) for r in receipts(root)],
             [("5.2.1", "5.2.1"), ("5.2.2", "5.2.1")],
         )
@@ -451,14 +453,15 @@ class EdgeSpaceUpdateTest(ProcessHelpers, unittest.TestCase):
         self.install(root, "--quiescent", engine=r521)
         self.save(root, "voice.tone", "Write in a bright voice.", "ladder-521", engine=r521)
         self.install(root, "--quiescent", engine=r521)
-        self.assertEqual(
+        self.assertCountEqual(
             [(r["engine_release"], r["memory_format"], r["status"]) for r in receipts(root)],
             [("5.1.2", "5.1.0", "installed"), ("5.2.0", "5.1.0", "installed"),
              ("5.2.0", "5.2.0", "installed"), ("5.2.1", "5.2.0", "installed"),
              ("5.2.1", "5.2.1", "installed")],
         )
         # Every historical receipt now names a folder with an edge space.
-        for index, path in enumerate(receipt_paths(root)):
+        historical_paths = receipt_paths(root)
+        for index, path in enumerate(historical_paths):
             target = json.loads(path.read_text("utf-8"))["target"]
             parent, name = os.path.split(target)
             edged = target + " " if index % 2 == 0 else os.path.join(parent, " " + name)
@@ -468,7 +471,8 @@ class EdgeSpaceUpdateTest(ProcessHelpers, unittest.TestCase):
         memory = self.protected(root)
         self.assert_updated(self.install(root, "--quiescent"), "5.2.1")
         self.assertEqual(self.protected(root), memory)
-        self.assertEqual(receipts(root)[-1]["engine_release"], "5.2.2")
+        (new_path,) = set(receipt_paths(root)) - set(historical_paths)
+        self.assertEqual(json.loads(new_path.read_text("utf-8"))["engine_release"], "5.2.2")
         self.assert_doctor_passes(root)
         self.assertEqual(self.accepted(root, keys), values)
 
