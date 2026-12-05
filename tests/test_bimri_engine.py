@@ -155,6 +155,10 @@ class BimriCliTest(unittest.TestCase):
             )
         return result
 
+    def completed_review(self, *arguments):
+        # These assertions need the full report. Budget deferral has its own test.
+        return self.cli("review", *arguments, "--budget-ms", "120000", timeout=150)
+
     def start(self, actor="test-agent", root=None):
         # From build step 4 a plain start is the read brief and opens
         # nothing (D1.1); the run these tests drive is the legacy lane.
@@ -1399,7 +1403,7 @@ class BimriCliTest(unittest.TestCase):
             self.assertNotIn(conflict_id, later_start.stdout)
             self.assertNotIn("quiet.subject", later_start.stdout)
 
-        review = self.cli("review")
+        review = self.completed_review()
         self.assertIn("Actionable concurrent conflicts: 1", review.stdout)
         self.assertIn("Review records: total 1", review.stdout)
         self.assertIn(f"MEMORY CONFLICT {conflict_id}", review.stdout)
@@ -1464,7 +1468,7 @@ class BimriCliTest(unittest.TestCase):
                 replayed = self.cli("sync", "--run", extra_run)
                 self.assertNotIn(conflict_id, replayed.stdout)
 
-        first_page = self.cli("review", "--limit", 3)
+        first_page = self.completed_review("--limit", 3)
         self.assertIn(
             "Review records: total 7 | displayed 1-3 | remaining 4",
             first_page.stdout,
@@ -1475,7 +1479,7 @@ class BimriCliTest(unittest.TestCase):
             self.assertNotIn(conflict_id, first_page.stdout)
         self.assertIn(f"Choice {enlarged_candidate}", first_page.stdout)
 
-        second_page = self.cli("review", "--offset", 3, "--limit", 3)
+        second_page = self.completed_review("--offset", 3, "--limit", 3)
         self.assertIn(
             "Review records: total 7 | displayed 4-6 | remaining 1",
             second_page.stdout,
@@ -1483,14 +1487,14 @@ class BimriCliTest(unittest.TestCase):
         for conflict_id in conflicts[3:6]:
             self.assertIn(conflict_id, second_page.stdout)
 
-        final_page = self.cli("review", "--offset", 6, "--limit", 3)
+        final_page = self.completed_review("--offset", 6, "--limit", 3)
         self.assertIn(
             "Review records: total 7 | displayed 7-7 | remaining 0",
             final_page.stdout,
         )
         self.assertIn(conflicts[6], final_page.stdout)
 
-        no_page = self.cli("review", "--offset", 7, "--limit", 3)
+        no_page = self.completed_review("--offset", 7, "--limit", 3)
         self.assertIn(
             "Review records: total 7 | displayed 0-0 | remaining 0",
             no_page.stdout,
@@ -1534,10 +1538,10 @@ class BimriCliTest(unittest.TestCase):
         # carries the same counts.
         status = self.cli("status")
         self.assertNotIn("Satisfied historical candidates", status.stdout)
-        counts_review = self.cli("review")
+        counts_review = self.completed_review()
         self.assertIn("Actionable concurrent conflicts: 0", counts_review.stdout)
         self.assertIn("Satisfied historical candidates: 1", counts_review.stdout)
-        review = self.cli("review", "--all")
+        review = self.completed_review("--all")
         self.assertIn("SATISFIED HISTORICAL CANDIDATE", review.stdout)
         self.assertIn(
             f"already satisfied by V{satisfying_revision:06d}",
@@ -1630,11 +1634,11 @@ class BimriCliTest(unittest.TestCase):
         self.cli("sync", "--run", satisfying)
         satisfying_revision = self.state()["head_revision"]
 
-        review = self.cli("review")
+        review = self.completed_review()
         self.assertIn("Actionable concurrent conflicts: 1", review.stdout)
         self.assertIn(f"Choice {similar}", review.stdout)
         self.assertNotIn(f"Choice {exact}", review.stdout)
-        all_review = self.cli("review", "--all")
+        all_review = self.completed_review("--all")
         self.assertIn("Satisfied historical candidates: 1", all_review.stdout)
         self.assertIn(f"Choice {exact}", all_review.stdout)
         self.assertIn(
@@ -1659,7 +1663,7 @@ class BimriCliTest(unittest.TestCase):
             ),
         )
         self.cli("sync", "--run", moved)
-        after_movement = self.cli("review", "--all")
+        after_movement = self.completed_review("--all")
         self.assertIn("Satisfied historical candidates: 1", after_movement.stdout)
         self.assertIn(f"Choice {exact}", after_movement.stdout)
         self.assertIn(f"Choice {similar}", after_movement.stdout)
@@ -2484,7 +2488,7 @@ class BimriCliTest(unittest.TestCase):
         )
         self.assertEqual(conflict["type"], "stale-base")
         self.assertIn("Value B that the human ultimately removes.", conflict["current_line"])
-        review = self.cli("review", conflict_id)
+        review = self.completed_review(conflict_id)
         self.assertIn("Concurrent removal", review.stdout)
         self.assertIn("Action: remove/archive", review.stdout)
         self.assertIn("absent from current memory", review.stdout)
