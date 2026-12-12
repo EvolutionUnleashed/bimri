@@ -21864,8 +21864,18 @@ def _uppercase_codes(text):
             if len(word) == 2 and word.isupper()}
 
 
-def current_query_words(text):
-    # "in" can introduce a place, while "IN" can be the place itself.
+def _query_code_terms(text, tokens):
+    """Identify codes that would otherwise be treated as filler words."""
+    codes = _uppercase_codes(text) & QUERY_FILLER
+    if text.isupper() and len(tokens) > 1:
+        # Capitalisation alone says nothing in "WHAT IS THE PRICE".
+        # Keep the explicit code prefix in lookups like "IN REFUNDS".
+        return codes & {tokens[0]} if tokens[1] not in QUERY_FILLER else set()
+    return codes
+
+
+def _current_detail_words(text):
+    # Saved codes still count even when the entire entry is uppercase.
     return (_all_lexical_words(text) - QUERY_FILLER) | _uppercase_codes(text)
 
 
@@ -21873,7 +21883,7 @@ def current_query_score(record, words, include_filler=False):
     """Match every content word against an accepted record and its saved aliases."""
     if record["location"] not in {"HOT", "COLD"} or not words:
         return 0
-    extract = _all_lexical_words if include_filler else current_query_words
+    extract = _all_lexical_words if include_filler else _current_detail_words
     # Keys and tags are stored lowercase, including deliberate codes.
     tags = _all_lexical_words(" ".join(record.get("typed", {}).get("tags") or []))
     key = _all_lexical_words(record["key"])
@@ -21911,7 +21921,7 @@ def cmd_recall(
         if search_text is not None else []
     )
     short_terms = {token for token in search_tokens if len(token) == 2}
-    code_terms = _uppercase_codes(search_text or "") & QUERY_FILLER
+    code_terms = _query_code_terms(search_text or "", search_tokens)
     if search_text is not None and (not search_tokens or len(search_tokens) > 32):
         raise BimriError("recall query must contain 1 to 32 lexical tokens.")
     # Section 06 4.2 / section 05 5: A an exact current read is warm from
@@ -21924,9 +21934,9 @@ def cmd_recall(
     records = None
     all_filler_fallback = False
     if current:
-        current_words = current_query_words(search_text)
+        current_words = (set(search_tokens) - QUERY_FILLER) | code_terms
         if not current_words:
-            current_words = _all_lexical_words(search_text)
+            current_words = set(search_tokens)
             all_filler_fallback = True
     else:
         current_words = None

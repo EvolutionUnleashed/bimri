@@ -55,6 +55,42 @@ class RetrievalReplayTest(unittest.TestCase):
         check("us refunds München", [], "--audit")
         check("US refunds Boston", ["policy.terms"], "--audit")
 
+    def test_capitalized_questions_preserve_word_and_region_constraints(self):
+        self.store.save("price", "pricing.studio", "The Studio price is USD 345 per year.",
+                        new_subject=True, check=True)
+        self.store.save("card", "policy.refunds", "Refunds are paid to the card in five days.",
+                        new_subject=True, check=True)
+        self.store.save("italy", "policy.italy", "Refunds take six days.",
+                        extra=["--tags", "it"], new_subject=True, check=True)
+        self.store.save("india", "policy.india", "IN REFUNDS TAKE TWO DAYS.",
+                        new_subject=True, check=True)
+        self.store.save("stock", "product.stock", "What is this stock number?",
+                        new_subject=True, check=True)
+
+        def check(command, query, expected, *options):
+            with self.subTest(command=command, query=query, options=options):
+                result = self.store.cli(command, "--query", query, "--json",
+                                        *options, check=False)
+                self.assertEqual(result.returncode, 0 if expected else 1, result.stderr)
+                self.assertEqual([m["key"] for m in json.loads(result.stdout)["matches"]],
+                                 expected)
+
+        for audit in ((), ("--audit",)):
+            check("recall", "WHAT IS THE PRICE", ["pricing.studio"], "--current", *audit)
+            check("search", "REFUNDS TO THE CARD", ["policy.refunds"], *audit)
+            check("search", "REFUNDS TO THE CARD", ["policy.refunds"], "--current", *audit)
+            check("recall", "WHAT IS THE US PRICE", [], "--current", *audit)
+        # Literal search still requires all the words, including "what".
+        check("search", "WHAT IS THE PRICE", [])
+        check("recall", "IS IT IN STOCK?", ["product.stock"], "--current")
+        check("search", "WHAT IS THIS", ["product.stock"], "--current")
+        check("search", "What are the IN refunds?", ["policy.india"], "--current")
+        for mode in ((), ("--current",)):
+            check("search", "IN", ["policy.india"], *mode)
+            check("search", "IN REFUNDS", ["policy.india"], *mode)
+            check("search", "IT REFUNDS", ["policy.italy"], *mode)
+            check("search", "US REFUNDS", [], *mode)
+
     def compact(self, root, count):
         engine = fixture.load_engine("replay")
         paths = engine.Paths(root)

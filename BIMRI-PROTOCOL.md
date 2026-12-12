@@ -985,9 +985,11 @@ discovery (`recall --query` / `search --query`) supports Unicode lexical words,
 contraction/possessive normalization, and `--current` scoping to hot and
 cold-current subjects while emitting observation tokens on both `HOT` and
 `COLD` matches in `--json` mode. Two-letter queries such as `US` match whole
-words. Uppercase codes such as `IN` remain constraints
-even if the lowercase word is a question filler. Current generations rank ahead of replaced
-and closed history.
+words. In mixed-case queries, an uppercase code such as `IN` remains a
+constraint even when the lowercase word is a question filler. In an all-caps
+query, such a code must stand alone or come first immediately before a content
+word, as in `IN REFUNDS`. This keeps `IS` in `WHAT IS THE PRICE` from becoming
+a required code. Current generations rank ahead of replaced and closed history.
 
 Retrieval is read-only and MUST NOT silently rehydrate or touch a subject.
 Repeating the same query MUST NOT game residency. A derived audit checkpoint
