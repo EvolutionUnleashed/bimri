@@ -1,4 +1,4 @@
-# BIMRI Protocol Release v5.2.2
+# BIMRI Protocol Release v5.2.3
 
 Brief Interaction Memory and Retrieval Intelligence.
 
@@ -6,7 +6,7 @@ This document is the normative protocol for a portable, human-governed BIMRI
 memory folder. `AGENTS.md` is the short runtime adapter. `bimri-engine.py` is
 the reference implementation.
 
-The reference engine is v5.2.2. The mutable state supports v5.1.0, v5.2.0 and v5.2.1.
+The reference engine is v5.2.3. The mutable state supports v5.1.0, v5.2.0 and v5.2.1.
 New authority records retain the v5.1.0 format and the generated Markdown
 retains the v5.0.2 grammar. Frozen artifacts keep their original contracts.
 
@@ -85,6 +85,8 @@ bimri.md                       generated view of accepted memory
   decisions/R000001-Q001.json  proposal outcomes
   conflicts/C000001.json       human questions
   resolutions/C000001.json     human answers
+  settlements/R000001-Q001.json owner settlement records for held candidates
+  saves/                       durable save tickets (open/, done/, receipts/)
   archive/YYYY-MM.md           cooled, replaced, and closed generations
   backups/                     migration and safety copies
   recovery/                    exact damage evidence and restore receipts
@@ -388,10 +390,11 @@ Operations are:
 - `set`: replace an existing keyed subject. With `--new-subject`, create a
   subject only when the exact key is absent from hot and cold-current memory.
   An update inherits omitted kind, importance, status, tags, and pattern
-  fields from the current generation.
+  fields from the current generation; explicit `--tags ""` clears existing tags.
 - `touch`: refresh an existing Tier 2 entry's last-relevant run.
-- `close`: remove an existing hot or cold-current keyed subject from current
-  memory and append its exact generation to the archive with provenance.
+- `close`: remove an existing hot or cold-current keyed subject (including
+  Tier 3 patterns) from current memory and append its exact generation to the
+  archive with provenance.
 
 Cooling is an internal residency operation. It removes an eligible Tier 2
 line from the generated hot view while keeping that exact generation current
@@ -417,11 +420,11 @@ An admitted proposal binds `base_revision` to that current accepted head and
 `base_hash` to the exact keyed line hash, or literal `absent`. It MAY also
 carry one backward-readable `preflight_receipt` containing the engine release
 that created it, accepted-head revision and hash, and observed key hash. The
-v5.2.2 engine stamps new receipts with its own release. It accepts v5.1.0,
-v5.1.1, v5.1.2, v5.2.0, v5.2.1 and v5.2.2 receipts. An older engine rejects a
-receipt stamped by a newer release: v5.2.1 rejects v5.2.2-authored receipts,
-v5.1.1 rejects v5.1.2-authored receipts and v5.1.0 rejects both v5.1.1 and
-v5.1.2. When present, the receipt MUST validate against
+v5.2.3 engine stamps new receipts with its own release. It accepts v5.1.0,
+v5.1.1, v5.1.2, v5.2.0, v5.2.1, v5.2.2 and v5.2.3 receipts. An older engine rejects a
+receipt stamped by a newer release: v5.2.2 rejects v5.2.3-authored receipts,
+v5.2.1 rejects v5.2.2-authored receipts, v5.1.1 rejects v5.1.2-authored
+receipts and v5.1.0 rejects both v5.1.1 and v5.1.2. When present, the receipt MUST validate against
 the named immutable revision before the proposal may create a new concurrent
 conflict. A receipt-less legacy proposal cannot create a new concurrent
 conflict and must be synced and restaged instead. Proposal records remain
@@ -506,7 +509,7 @@ An orphaned active run remains owned by its original agent until the human
 owner explicitly authorizes recovery. An agent records that authorization with:
 
 ```text
-<verified-python> bimri-engine.py recover-run --run R000042 \
+<verified-python> bimri-engine.py recover-run --run R000042 --human-approved \
   --summary "Owner confirmed this orphaned run should close."
 ```
 
@@ -623,7 +626,7 @@ when the immutable preflight receipt and accepted authority prove genuine
 cross-run overlap. Same-run evolution, a run already stale at proposal time,
 capacity, validation, and policy refusal are not owner conflicts.
 
-State format and the rollback window (v5.2.2 reference engine). Authority
+State format and the rollback window (v5.2.3 reference engine). Authority
 artifacts keep the v5.1.0 memory format; `state.json` carries the state
 format. A new store is created at state format v5.2.1. An existing v5.1.0 or v5.2.0
 state advances to v5.2.1 before the first new save ticket is written, including
@@ -635,13 +638,13 @@ staging, a write while unsettled records withhold the checkpoint, or a retry
 under a retained transition marker) moves it in its own state write before
 its first effect. A v5.1.2 or v5.2.0 engine refuses a v5.2.1 state with
 `unsupported BIMRI state version: 5.2.1` before any state, log or authority
-write. Engine v5.2.2 keeps state format v5.2.1, so a v5.2.1 engine reads that
-state but rejects the receipts and save tickets v5.2.2 stamps; only the
-complete pre-update snapshot returns a store to v5.2.1. A store that 5.2.2 has
-only read, started, journaled or
-lifecycle-closed retains its previous state format; the first authority write
-(save, propose, sync, authority close, resolve, recover-run --abandon,
-recover-save, dismiss-held, a Tier 3 cooling) is one-way.
+write. Engine v5.2.3 keeps state format v5.2.1, so v5.2.1 and v5.2.2 engines
+read that state but reject the receipts and save tickets v5.2.3 stamps; only
+the complete pre-update snapshot returns a store to v5.2.1 or v5.2.2. A store
+that 5.2.3 has only read, started, journaled or lifecycle-closed retains its
+previous state format; the first authority write (save, propose, sync, authority
+close, resolve, recover-run --abandon, recover-save, dismiss-held, a Tier 3 cooling)
+is one-way.
 
 ## 9. Conflicts
 
@@ -733,13 +736,14 @@ After the owner chooses, the agent records one of:
 
 ```text
 <verified-python> bimri-engine.py resolve C000007 --choose R000042-Q002 --human-approved
-<verified-python> bimri-engine.py resolve C000007 --choose current --human-approved
+<verified-python> bimri-engine.py resolve C000007 --choose current --observed <token> --human-approved
 <verified-python> bimri-engine.py resolve C000007 --choose dismiss --human-approved
 ```
 
 Every new choice requires `--human-approved`, including `current` and
 `dismiss`. The flag asserts that the owner explicitly chose; the CLI cannot
-authenticate who invoked it. Choosing a proposal applies it under the lock and
+authenticate who invoked it. Choosing a proposal applies it under the lock, creates any linked
+settlements when the chosen proposal carries `--settles`, and
 records confirmed trust where the tier supports it without changing the
 proposal's source. `current` keeps the current value. `dismiss` closes the
 question without changing memory. Before applying a choice, the engine writes
@@ -786,19 +790,30 @@ first explicit human-approved resolution MAY complete without a new memory
 revision only after the current head, conflict snapshot, every candidate base,
 and all decision revision bounds validate. A candidate satisfied only in an
 older revision remains derived historical state; it MUST NOT force an older
-`revision_after` across later candidates. Otherwise, keyed memory movement
-after the question was raised MUST stop resolution and require a fresh review.
+`revision_after` across later candidates. When live memory has already moved
+past the conflict's recorded current hash, `--choose dismiss` closes the
+question without changing memory and `--choose current` binds the resolution
+record to the live revision and subject hash. The agent MUST pass the
+subject token shown with that value in `review` or `get --json` as
+`--observed`. A changed subject requires another review and owner choice.
+Unrelated edits and cooling an unchanged line do not invalidate the token.
+Legacy commands without a token can keep only the original conflict value.
+`--choose <proposal-id>` MUST still stop when its pre-move candidate would
+overwrite newer state. Recovery and retries finish the recorded choice's
+linked settlements even if the resolution itself was already durable.
 
 For each unresolved contested candidate, the engine MUST search accepted
 canonical revisions strictly after that candidate's own contested-decision
-revision. If a later revision contains its complete normalized post-state,
+revision. If a later independent accepted revision contains its complete
+normalized post-state (matching trust/text regardless of whether provenance is
+an independent confirmed owner save rather than the earlier agent proposal),
 the engine derives `satisfied` with the satisfying revision and canonical line
 hash. A close additionally requires a strictly parsed archive record for the
 exact removed line from an accepted close. This classification is ephemeral:
 the proposal, decision, conflict, and resolution files MUST NOT be rewritten,
-and no synthetic human resolution may be created. Later movement away from the
-satisfying revision MUST NOT resurrect the candidate. In a multi-candidate
-record, only exact candidates are hidden.
+and no synthetic human resolution may be created to claim owner approval of
+an earlier candidate. Later movement away from the satisfying revision MUST NOT
+resurrect the candidate. In a multi-candidate record, only exact candidates are hidden.
 
 ### 9.4 Governance Record Validation
 
@@ -841,7 +856,7 @@ concurrency.
 ### 9.5 Damaged Authority Recovery
 
 A malformed, unsafe, or semantically invalid canonical proposal, decision,
-conflict, or resolution MUST pause every canonical shared-memory write,
+conflict, resolution, or settlement MUST pause every canonical shared-memory write,
 including otherwise unrelated keys. The generated `bimri.md` view MUST still
 be healed from the accepted head. The read brief opens nothing, so no
 degraded run is opened by `start`; it MUST print `AUTHORITY RECOVERY NEEDED`
@@ -957,13 +972,22 @@ its key:
 ```text
 <verified-python> bimri-engine.py recall --key checkout.next-step
 <verified-python> bimri-engine.py recall --query "checkout retries"
+<verified-python> bimri-engine.py search --query "checkout retries" --current
+<verified-python> bimri-engine.py held --json
 ```
 
 An exact-key request without `--history` returns only the accepted current
-generation. Held candidates, replaced generations, and closed generations are
-not current; an agent requests them explicitly with `--history` or uses the
-review workflow. Task-language discovery retains its current-and-historical
-scope. Current generations rank ahead of replaced and closed history.
+generation (or newest-first history when `--history` is set). Held candidates,
+replaced generations, and closed generations are not current; an agent requests
+them explicitly with `--history`, inspects pending held candidates on demand
+with `held` (`status --held`), or uses the review workflow. Task-language
+discovery (`recall --query` / `search --query`) supports Unicode lexical words,
+contraction/possessive normalization, and `--current` scoping to hot and
+cold-current subjects while emitting observation tokens on both `HOT` and
+`COLD` matches in `--json` mode. Two-letter queries such as `US` match whole
+words. Uppercase codes such as `IN` remain constraints
+even if the lowercase word is a question filler. Current generations rank ahead of replaced
+and closed history.
 
 Retrieval is read-only and MUST NOT silently rehydrate or touch a subject.
 Repeating the same query MUST NOT game residency. A derived audit checkpoint
@@ -1016,7 +1040,15 @@ Damage to a record no write depends on is caught when that record is next used o
 audit, which condemns on failure. A write never adopts a changed byte it did not verify.
 
 `doctor` and `review` normally audit a captured copy. A deferred capture or
-superseded verdict returns exit code 3. A positive copy does not become the
+superseded verdict returns exit code 3. When default `doctor` exceeds its
+Phase A capture budget on a large backlog of completed save tickets, it compacts
+eligible older tickets and retries verification instead of remaining stuck at
+exit 3. On a warm store it releases the lock between batches so that other
+chats can start. Recent tickets keep the original result and token. A live
+unsealed authority transition marker MUST block `doctor` from reporting
+`PASSED`, while unsealed interrupted transition markers with no `applying` or
+`failed` records or head movement MAY be withdrawn cleanly during recovery.
+A positive copy does not become the
 live checkpoint. `doctor --live` explicitly takes the full audit under lock.
 For a cold checkpoint rebuild, the engine may verify private bytes while
 other chats read. Before publishing, it MUST compare the complete named input

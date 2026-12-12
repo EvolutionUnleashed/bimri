@@ -12,6 +12,12 @@ import unittest
 from unittest import mock
 
 
+if __package__:
+    from .release_history import release_bytes
+else:
+    from release_history import release_bytes
+
+
 REPO = Path(__file__).resolve().parents[1]
 ENGINE = REPO / "bimri-engine.py"
 spec = importlib.util.spec_from_file_location("cold_engine", ENGINE)
@@ -155,14 +161,11 @@ class ColdCheckpointTest(unittest.TestCase):
     def test_missing_old_checkpoint_rebuilds_before_accepting_correction(self):
         # Build the fixture with the actual prior release. The 5.1.2 engine
         # lives in the repository's ancestry, never in a user's workspace.
-        prior = subprocess.run(["git", "show", "2c936ec:bimri-engine.py"],
-                               cwd=REPO, capture_output=True)
-        if prior.returncode:
-            self.skipTest("5.1.2 commit unavailable in this checkout")
+        prior = release_bytes("2c936ec", "bimri-engine.py")
         older = self.root / "previous"
         older.mkdir()
         old_engine = older / "bimri-engine.py"
-        old_engine.write_bytes(prior.stdout)
+        old_engine.write_bytes(prior)
         self.root = older
         self.paths = engine.Paths(older)
         self.cli("doctor", script=old_engine)

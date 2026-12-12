@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-BIMRI Engine v5.2.2 (authority store v5.1.0; state v5.2.1; hot grammar v5.0.2)
+BIMRI Engine v5.2.3 (authority store v5.1.0; state v5.2.1; hot grammar v5.0.2)
 Portable, human-governed memory for local agents.
 
 The shared memory is a generated Markdown view. Agents work in independent
@@ -56,7 +56,8 @@ except ImportError:  # pragma: no cover
     msvcrt = None
 
 
-ENGINE_VERSION = "5.2.2"
+ENGINE_VERSION = "5.2.3"
+V5_2_2_ENGINE_VERSION = "5.2.2"
 V5_2_1_ENGINE_VERSION = "5.2.1"
 V5_2_0_ENGINE_VERSION = "5.2.0"
 V5_1_0_ENGINE_VERSION = "5.1.0"
@@ -127,7 +128,7 @@ PRIOR_EVIDENCE_INVALID_PREFIX = "prior audit manifest evidence is invalid"
 # 5.2.0 binds a facts generation and the full-audit time into a schema-2
 # checkpoint, so a verdict an earlier engine published no longer proves what
 # this engine requires; every existing checkpoint re-proves once.
-AUTHORITY_POLICY_VERSION = "5.2.2-authority-1"
+AUTHORITY_POLICY_VERSION = "5.2.3-authority-1"
 # Sealed checkpoints older engines wrote stay readable as comparison evidence
 # inside transition markers and blocked records, never as a current verdict.
 PRIOR_AUDIT_POLICY_PAIRS = frozenset({
@@ -138,6 +139,7 @@ PRIOR_AUDIT_POLICY_PAIRS = frozenset({
 PRIOR_SCHEMA_TWO_POLICY_PAIRS = frozenset({
     (V5_2_0_ENGINE_VERSION, "5.2.0-authority-1"),
     (V5_2_1_ENGINE_VERSION, "5.2.1-authority-1"),
+    (V5_2_2_ENGINE_VERSION, "5.2.2-authority-1"),
 })
 AUDIT_WITNESS_SCHEMA_1_FIELDS = frozenset({
     "witness_schema", "engine_version", "memory_format_version",
@@ -314,7 +316,7 @@ CONFLICT_TYPES = {
 }
 MAX_PATTERN_EVIDENCE = 24
 MAX_SERIALIZED_ENTRY_CHARS = 4096
-AUTHORITY_KINDS = ("proposal", "decision", "conflict", "resolution")
+AUTHORITY_KINDS = ("proposal", "decision", "conflict", "resolution", "settlement")
 QUARANTINE_SCHEMA = 1
 QUARANTINE_RECORD_TYPE = "authority-quarantine"
 RESTORE_RECEIPT_SCHEMA = 1
@@ -850,20 +852,45 @@ def ensure_layout(paths, defer_write_dirs=False):
         raise BimriError(
             ".bimri/engine.lock cannot be a symbolic link or reparse point."
         )
-    if not paths.lock.exists():
+    if not (paths.lock.exists() or paths.lock.is_symlink()):
+        temp_fd, temp_name = tempfile.mkstemp(
+            prefix=".bimri-tmp-", dir=str(paths.lock.parent)
+        )
         try:
-            fd = os.open(
-                str(paths.lock),
-                os.O_WRONLY | os.O_CREAT | os.O_EXCL,
-                0o600,
-            )
-            with os.fdopen(fd, "wb") as handle:
+            with os.fdopen(temp_fd, "wb") as handle:
                 handle.write(b"0")
                 handle.flush()
                 os.fsync(handle.fileno())
+            try:
+                os.link(temp_name, paths.lock)
+            except FileExistsError:
+                pass
+            except (AttributeError, NotImplementedError, OSError):
+                # Filesystems without hard links (such as FAT/exFAT): create
+                # exclusively with O_CREAT|O_EXCL if still missing.
+                try:
+                    fd = os.open(
+                        str(paths.lock),
+                        os.O_WRONLY | os.O_CREAT | os.O_EXCL,
+                        0o600,
+                    )
+                    try:
+                        with os.fdopen(fd, "wb") as handle:
+                            handle.write(b"0")
+                            handle.flush()
+                            os.fsync(handle.fileno())
+                    except OSError as exc:
+                        if (
+                            os.name != "nt"
+                            or getattr(exc, "winerror", None) not in (5, 32, 33)
+                        ):
+                            raise
+                except FileExistsError:
+                    pass
             fsync_directory(paths.lock.parent)
-        except FileExistsError:
-            pass
+        finally:
+            with contextlib.suppress(OSError):
+                _unlink_with_windows_retry(temp_name)
 
 
 def fsync_directory(directory):
@@ -915,6 +942,27 @@ def _replace_with_windows_retry(source, destination):
             attempt += 1
 
 
+def _unlink_with_windows_retry(path):
+    """Retry transient Windows sharing/permission locks when unlinking temp files."""
+    delays = (0.01, 0.02, 0.04, 0.08, 0.16, 0.32)
+    attempt = 0
+    while True:
+        try:
+            os.unlink(os.fspath(path))
+            return
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            if (
+                os.name != "nt"
+                or getattr(exc, "winerror", None) not in (5, 32)
+                or attempt >= len(delays)
+            ):
+                raise
+            time.sleep(delays[attempt])
+            attempt += 1
+
+
 def atomic_write_text(path, content):
     path = Path(path)
     guard_active_code_update(path, "atomic-write")
@@ -930,9 +978,9 @@ def atomic_write_text(path, content):
             os.fsync(handle.fileno())
         _replace_with_windows_retry(temp_name, path)
         fsync_directory(path.parent)
-    except Exception:
+    except BaseException:
         with contextlib.suppress(OSError):
-            os.unlink(temp_name)
+            _unlink_with_windows_retry(temp_name)
         raise
 
 
@@ -951,9 +999,9 @@ def atomic_write_bytes(path, content):
             os.fsync(handle.fileno())
         _replace_with_windows_retry(temp_name, path)
         fsync_directory(path.parent)
-    except Exception:
+    except BaseException:
         with contextlib.suppress(OSError):
-            os.unlink(temp_name)
+            _unlink_with_windows_retry(temp_name)
         raise
 
 
@@ -1001,11 +1049,11 @@ def atomic_replace_symlink_json(path, expected_target, data):
             )
         # os.replace replaces the directory entry itself; it does not write
         # through the symbolic link to its target.
-        os.replace(temp_name, path)
+        _replace_with_windows_retry(temp_name, path)
         fsync_directory(path.parent)
-    except Exception:
+    except BaseException:
         with contextlib.suppress(OSError):
-            os.unlink(temp_name)
+            _unlink_with_windows_retry(temp_name)
         raise
 
 
@@ -1027,13 +1075,13 @@ def atomic_copy_file(source, destination):
             shutil.copyfileobj(source_handle, destination_handle)
             destination_handle.flush()
             os.fsync(destination_handle.fileno())
-        os.replace(temp_name, destination)
+        _replace_with_windows_retry(temp_name, destination)
         with contextlib.suppress(OSError):
             os.chmod(destination, source.stat().st_mode & 0o777)
         fsync_directory(destination.parent)
-    except Exception:
+    except BaseException:
         with contextlib.suppress(OSError):
-            os.unlink(temp_name)
+            _unlink_with_windows_retry(temp_name)
         raise
 
 
@@ -1091,19 +1139,19 @@ def exclusive_write_bytes(path, content):
         except (AttributeError, NotImplementedError, OSError):
             if path.exists() or path.is_symlink():
                 raise FileExistsError(str(path))
-            os.replace(temp_name, path)
+            _replace_with_windows_retry(temp_name, path)
             installed = True
         else:
             installed = True
             with contextlib.suppress(OSError):
-                os.unlink(temp_name)
+                _unlink_with_windows_retry(temp_name)
         fsync_directory(path.parent)
-    except Exception:
+    except BaseException:
         with contextlib.suppress(OSError):
-            os.unlink(temp_name)
+            _unlink_with_windows_retry(temp_name)
         if installed:
             with contextlib.suppress(OSError):
-                path.unlink()
+                _unlink_with_windows_retry(path)
         raise
 
 
@@ -1215,11 +1263,26 @@ def _held_lock(handle, timeout):
         handle.close()
 
 
+def _open_lock_handle(lock_path, timeout=2.0):
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            return lock_path.open("r+b")
+        except OSError as exc:
+            if (
+                os.name != "nt"
+                or getattr(exc, "winerror", None) not in (5, 32, 33)
+                or time.monotonic() >= deadline
+            ):
+                raise
+            time.sleep(0.01 + random.random() * 0.02)
+
+
 @contextlib.contextmanager
 def engine_lock(paths, timeout=10.0, checkpoint_probe=False):
     preflight_legacy_source(paths)
     ensure_layout(paths)
-    with _held_lock(paths.lock.open("r+b"), timeout) as handle:
+    with _held_lock(_open_lock_handle(paths.lock, timeout=min(timeout, 2.0)), timeout) as handle:
         if checkpoint_guard(handle):
             if checkpoint_probe:
                 # A save or doctor may only be checking whether it can use
@@ -1279,7 +1342,7 @@ def existing_store_lock(paths, timeout=10.0):
             "lock file; read-only commands and the code-only updater never "
             "create it."
         )
-    with _held_lock(paths.lock.open("r+b"), timeout) as handle:
+    with _held_lock(_open_lock_handle(paths.lock, timeout=min(timeout, 2.0)), timeout) as handle:
         clear_lock_scoped_caches(paths)
         # This lock usually serves reads. A reader that finishes a marked
         # save or publishes a checkpoint invalidates the guard at its first
@@ -3589,6 +3652,13 @@ def pointer_validation_error(paths, entry):
     pointer = entry.get("ptr")
     if not pointer:
         return None
+    if (
+        "\\" in pointer
+        or PurePosixPath(pointer).is_absolute()
+        or PureWindowsPath(pointer).is_absolute()
+        or bool(PureWindowsPath(pointer).drive)
+    ):
+        return f"{entry['id']} pointer contains an invalid path or separator."
     try:
         candidate = (paths.root / pointer).resolve()
     except OSError as exc:
@@ -4149,8 +4219,10 @@ def authority_record_path(paths, kind, record_id):
         return conflict_path(paths, record_id)
     if kind == "resolution":
         return resolution_file_path(paths, record_id)
+    if kind == "settlement":
+        return settlement_path(paths, record_id)
     raise BimriError(
-        "authority kind must be proposal, decision, conflict, or resolution."
+        "authority kind must be proposal, decision, conflict, resolution, or settlement."
     )
 
 
@@ -4556,6 +4628,19 @@ def expected_missing_authority_ids(paths, state):
             resolution_id
         ):
             expected["resolution"].add(resolution_id)
+        if decision_can_settle(data):
+            p_path = proposal_path(paths, path.stem)
+            if not p_path.is_symlink() and p_path.is_file():
+                p_data = record_or_preserved_original(
+                    p_path, "proposal", path.stem
+                )
+                if isinstance(p_data, dict):
+                    for settled_id in p_data.get("settles") or ():
+                        if (
+                            isinstance(settled_id, str)
+                            and PROPOSAL_RE.fullmatch(settled_id)
+                        ):
+                            expected["settlement"].add(settled_id)
 
     for path in sorted(paths.conflicts.glob("*.json")):
         if not CONFLICT_RE.fullmatch(path.stem):
@@ -4708,15 +4793,37 @@ def _authority_storage_issues(
                 )
             except (BimriError, OSError, UnicodeError) as exc:
                 issues.append(f"{kind} {path.stem} ({relative}): {exc}")
-    files = (sorted(paths.settlements.glob("*")) if only is None else
-             [settlement_path(paths, pid) for pid in only.get("settlement", ())])
+    files = (
+        [
+            file
+            for file in sorted(paths.settlements.glob("*"))
+            if not file.name.startswith((".bimri-tmp-", ".bimri-new-"))
+        ]
+        if only is None
+        else [settlement_path(paths, pid) for pid in only.get("settlement", ())]
+    )
     for file in files:
+        if only is not None and not (file.exists() or file.is_symlink()):
+            continue
+        relative = file.relative_to(paths.root).as_posix()
         try:
             if file.suffix != ".json":
                 raise BimriError("unrecognised settlement filename")
-            read_settlement(paths, state, file.stem)
-        except (ValueError, BimriError, OSError) as exc:
-            issues.append(f"settlement {file.stem} ({file.relative_to(paths.root).as_posix()}): {exc}")
+            record_id = validate_fixed_id(
+                file.stem, PROPOSAL_RE, "settlement record ID"
+            )
+            data = read_json_strict(file, relative)
+            if is_quarantine_stub(data):
+                validate_quarantine_stub(
+                    paths, file, data, "settlement", record_id
+                )
+                raise BimriError(
+                    "record is quarantined; validate a repaired copy and "
+                    "restore it before shared-memory writes resume."
+                )
+            validate_settlement_data(paths, state, record_id, data)
+        except (ValueError, BimriError, OSError, UnicodeError) as exc:
+            issues.append(f"settlement {file.stem} ({relative}): {exc}")
     issues.extend(authority_reference_issues(paths, state, only=only))
     return issues
 
@@ -5652,7 +5759,6 @@ AUDIT_FACTS_CONTENT_FIELDS = (
     "settled", "writers_by_key", "watermarks",
 )
 AUDIT_FACTS_PATTERN_LINE_RE = re.compile(r"^\[P(\d+)\] ")
-AUDIT_FACTS_PROPOSAL_REFERENCE_RE = re.compile(rb"\bR(\d{6})-Q(\d{3})\b")
 
 
 def audit_facts_generation_path(paths, facts_hash):
@@ -5903,6 +6009,24 @@ def _note_audit_proposal_watermark(watermarks, proposal_id):
         watermarks[run_id] = max(watermarks.get(run_id, 0), number)
 
 
+def _note_structured_proposal_references(watermarks, record):
+    if not isinstance(record, dict):
+        return
+    proposal_ids = record.get("proposal_ids")
+    if isinstance(proposal_ids, list):
+        for item in proposal_ids:
+            if isinstance(item, str):
+                _note_audit_proposal_watermark(watermarks, item)
+    proposal_hashes = record.get("proposal_hashes")
+    if isinstance(proposal_hashes, dict):
+        for item in proposal_hashes:
+            if isinstance(item, str):
+                _note_audit_proposal_watermark(watermarks, item)
+    choice = record.get("choice")
+    if isinstance(choice, str):
+        _note_audit_proposal_watermark(watermarks, choice)
+
+
 def build_audit_facts(
     paths, state, run_facts, manifest_hash, created_at=None, conflicts=None
 ):
@@ -5943,12 +6067,8 @@ def build_audit_facts(
         if not CONFLICT_RE.fullmatch(path.stem):
             continue
         conflict_numbers.append(int(path.stem[1:]))
-        data, raw = _audit_facts_json(path)
-        if raw is not None:
-            for match in AUDIT_FACTS_PROPOSAL_REFERENCE_RE.finditer(raw):
-                _note_audit_proposal_watermark(
-                    proposal_watermarks, match.group(0).decode("ascii")
-                )
+        data, _raw = _audit_facts_json(path)
+        _note_structured_proposal_references(proposal_watermarks, data)
         if data is not None and isinstance(data.get("key"), str):
             conflict_keys[path.stem] = data["key"]
     applying_resolutions = []
@@ -5957,12 +6077,8 @@ def build_audit_facts(
     for path in sorted(paths.resolutions.glob("*.json")):
         if not CONFLICT_RE.fullmatch(path.stem):
             continue
-        data, raw = _audit_facts_json(path)
-        if raw is not None:
-            for match in AUDIT_FACTS_PROPOSAL_REFERENCE_RE.finditer(raw):
-                _note_audit_proposal_watermark(
-                    proposal_watermarks, match.group(0).decode("ascii")
-                )
+        data, _raw = _audit_facts_json(path)
+        _note_structured_proposal_references(proposal_watermarks, data)
         if data is None:
             continue
         status = data.get("status")
@@ -6687,8 +6803,11 @@ def validate_audit_drift_receipt(paths, path, record):
         size = item.get("bytes")
         if (
             not isinstance(relative, str)
+            or "\\" in relative
             or not relative.startswith(".bimri/audit-drift/")
             or "/../" in relative
+            or ".." in PurePosixPath(relative).parts
+            or tuple(PurePosixPath(relative).parts[:2]) != (".bimri", "audit-drift")
             or not isinstance(digest, str)
             or not HASH_RE.fullmatch(digest)
             or isinstance(size, bool)
@@ -7734,6 +7853,19 @@ def authority_transition_allowed_manifest_paths(paths, state, marker):
     conflict_id = marker.get("scope", {}).get("conflict_id")
     if isinstance(conflict_id, str) and CONFLICT_RE.fullmatch(conflict_id):
         allowed.add(f".bimri/resolutions/{conflict_id}.json")
+        # A resolve can commit a new revision before the contested decision
+        # points to it. Only its declared, accepted head can bridge that gap.
+        if (marker["operation"] == "resolve"
+                and state["head_revision"] > marker["prior_witness"]["head_revision"]):
+            relative = _scoped_revision_path(state["head_revision"])
+            record, _ = _audit_facts_json(resolution_file_path(paths, conflict_id))
+            if (relative in marker["scope"].get("declared_paths", ())
+                    and record and record.get("status") == "resolved"
+                    and record.get("choice") in proposal_ids
+                    and record.get("revision_after") == state["head_revision"]
+                    and record.get("intended_revision_after") == state["head_revision"]
+                    and scoped_protected_file_hash(paths, relative) == state["head_hash"]):
+                allowed.add(relative)
     if marker["operation"] == "save":
         # A save may create exactly its declared records (an orphan revision
         # or decision of a crashed attempt included); an archive month is
@@ -7953,15 +8085,23 @@ def authority_transition_completion_issues(
     semantic_issues = authority_storage_issues(
         paths, state, allow_recoverable_applying=True, only=only
     )
+    prior = marker["prior_witness"]
+    head_moved = (
+        state["head_revision"] != prior["head_revision"]
+        or state["head_hash"] != prior["head_hash"]
+    )
     unsettled = transition_records_unsettled(paths, scoped)
     if unsettled:
         semantic_issues.append(
             "interrupted authority transition still has applying or failed records"
         )
-    return list(dict.fromkeys(
-        ["interrupted authority transition has no frozen post-effect closure"]
-        + mismatch + state_issues + semantic_issues + conflict_issues
-    ))
+    issues = []
+    if completion is None and (unsettled or head_moved):
+        issues.append(
+            "interrupted authority transition has no frozen post-effect closure"
+        )
+    issues.extend(mismatch + state_issues + semantic_issues + conflict_issues)
+    return list(dict.fromkeys(issues))
 
 
 def preserve_corrupt_audit_transition(paths):
@@ -8285,21 +8425,17 @@ def scoped_facts_delta(paths, state, marker, f0=None):
     conflict_numbers = [state["conflict_count"]]
     for conflict_id in sorted(ids["conflict"]):
         conflict_file = paths.conflicts / f"{conflict_id}.json"
-        conflict, raw = _audit_facts_json(conflict_file)
+        conflict, _raw = _audit_facts_json(conflict_file)
         if conflict_file.exists() or conflict_file.is_symlink():
             # Only a conflict that exists raises the watermark (as the full
             # build counts files): a declared id the write never allocated
             # must not skip a number.
             conflict_numbers.append(int(conflict_id[1:]))
-        resolution, resolution_raw = _audit_facts_json(
+        resolution, _resolution_raw = _audit_facts_json(
             paths.resolutions / f"{conflict_id}.json"
         )
-        for blob in (raw, resolution_raw):
-            if blob is not None:
-                for match in AUDIT_FACTS_PROPOSAL_REFERENCE_RE.finditer(blob):
-                    _note_audit_proposal_watermark(
-                        proposal_marks, match.group(0).decode("ascii")
-                    )
+        _note_structured_proposal_references(proposal_marks, conflict)
+        _note_structured_proposal_references(proposal_marks, resolution)
         status = resolution.get("status") if resolution is not None else None
         statuses[conflict_id] = status
         if status == "applying" and conflict is not None:
@@ -8695,6 +8831,36 @@ def reconcile_audit_transition(paths, state):
         reasons.extend(authority_transition_completion_issues(
             paths, state, marker, manifest, run_facts, scoped=scoped
         ))
+    incomplete_reason = (
+        "interrupted authority transition has no frozen post-effect closure"
+    )
+    if (
+        marker["operation"] == "resolve"
+        and marker["scope"].get("completion") is None
+        and not set(reasons) - {incomplete_reason}
+    ):
+        # The resolution is durable before its decisions and settlements.
+        # Finish them under the original marker before sealing a checkpoint.
+        cid = marker["scope"]["conflict_id"]
+        rpath = resolution_file_path(paths, cid)
+        if rpath.is_file():
+            resolution = validate_resolution_record(
+                read_json_strict(rpath, rpath.name), expected_conflict_id=cid
+            )
+            if resolution["status"] == "resolved":
+                cpath = conflict_path(paths, cid)
+                conflict = validate_conflict_record(
+                    paths, read_json_strict(cpath, cpath.name),
+                    expected_conflict_id=cid, verify_candidates=True,
+                )
+                validate_resolution_record(resolution, conflict=conflict)
+                validate_resolution_effect(paths, state, conflict, resolution)
+                validate_conflict_candidate_decisions(paths, conflict, resolution)
+                enter_authority_write_after_audit(paths, state, writer_gate=False)
+                finalize_conflict_decisions(paths, state, resolution)
+                if not refresh_audit_witness_after_trusted_write(paths, state):
+                    raise BimriError(f"could not finish resolution {cid}; retry recovery.")
+                return state
     if not reasons:
         # The full graph and exact scoped state/inventory delta prove either
         # the pre-mutation cutpoint or a completely accepted engine effect.
@@ -8728,6 +8894,21 @@ def reconcile_audit_transition(paths, state):
                             paths, state, marker, f0=scoped["f0"]
                         ),
                     )
+        if (
+            completion is None
+            and all(
+                not (
+                    proposal_path(paths, pid).exists()
+                    or proposal_path(paths, pid).is_symlink()
+                )
+                for pid in marker.get("scope", {}).get("proposal_ids", ())
+            )
+        ):
+            try:
+                cancel_authority_transition(paths, state, marker)
+                return state
+            except SaveWedged:
+                pass
         if write_audit_witness(
             paths,
             state,
@@ -8742,10 +8923,10 @@ def reconcile_audit_transition(paths, state):
     unsettled_reason = (
         "interrupted authority transition still has applying or failed records"
     )
-    incomplete_reason = (
-        "interrupted authority transition has no frozen post-effect closure"
-    )
-    if set(reasons) <= {incomplete_reason, unsettled_reason}:
+    if (
+        unsettled_reason in reasons
+        and set(reasons) <= {incomplete_reason, unsettled_reason}
+    ):
         # A consistent applying record is the engine's durable intent. The
         # existing recovery/retry path may finish it under this same marker.
         return state
@@ -9620,7 +9801,20 @@ def _governance_snapshot(
                 manifest=manifest,
                 run_facts=run_facts,
             )
-            if published and clear_block_after_publish:
+            if not published:
+                if not (
+                    allow_recoverable_applying
+                    and authority_has_recoverable_applying(paths)
+                ):
+                    detail = (
+                        str(paths.last_witness_error)
+                        if paths.last_witness_error
+                        else "authority checkpoint could not be published"
+                    )
+                    issues.append(
+                        f"authority recovery needed: checkpoint publication failed: {detail}"
+                    )
+            elif clear_block_after_publish:
                 clear_audit_blocked(paths)
                 try:
                     transition = load_audit_transition(paths)
@@ -10514,6 +10708,10 @@ def validate_conflict_record(
             recovery_file = clean_scalar(
                 recovery_file, "manual recovery path", 500
             )
+            if "\\" in recovery_file:
+                raise BimriError(
+                    "manual recovery must be a direct .bimri/recovery file."
+                )
             pure = PurePosixPath(recovery_file)
             if (
                 pure.is_absolute()
@@ -10644,6 +10842,29 @@ def validate_resolution_record(
             "resolution archived line",
             MAX_SERIALIZED_ENTRY_CHARS,
         )
+    if "kept_hash" in resolution or "kept_line" in resolution:
+        kept_hash = resolution.get("kept_hash")
+        if kept_hash != "absent" and (
+            not isinstance(kept_hash, str) or not HASH_RE.fullmatch(kept_hash)
+        ):
+            raise BimriError("resolution kept_hash is invalid.")
+        if "kept_line" in resolution:
+            kept_line = resolution.get("kept_line")
+            if kept_hash == "absent":
+                if kept_line is not None:
+                    raise BimriError(
+                        "resolution kept_line must be absent when kept_hash is absent."
+                    )
+            else:
+                kept_line = clean_scalar(
+                    kept_line,
+                    "resolution kept line",
+                    MAX_SERIALIZED_ENTRY_CHARS,
+                )
+                if line_hash(kept_line) != kept_hash:
+                    raise BimriError(
+                        "resolution kept line does not match kept_hash."
+                    )
     if conflict is not None:
         if conflict_id != conflict["conflict_id"]:
             raise BimriError("resolution refers to the wrong conflict.")
@@ -11752,8 +11973,8 @@ def validate_proposal(
         )
         if not evidence or not proposal.get("falsifier"):
             raise BimriError("Tier 3 proposals require evidence and a falsifier.")
-        if proposal["operation"] != "set":
-            raise BimriError("Tier 3 supports set proposals only.")
+        if proposal["operation"] not in {"set", "close"}:
+            raise BimriError("Tier 3 supports set and close proposals only.")
     first_run = proposal.get("first_run")
     if first_run is not None:
         validate_fixed_id(first_run, re.compile(r"^R\d+$"), "proposal first run ID")
@@ -11788,6 +12009,7 @@ def validate_proposal(
             raise BimriError("proposal preflight receipt fields are invalid.")
         accepted_receipt_engines = {
             ENGINE_VERSION,
+            V5_2_2_ENGINE_VERSION,
             V5_2_1_ENGINE_VERSION,
             V5_2_0_ENGINE_VERSION,
             V5_1_2_ENGINE_VERSION,
@@ -11956,6 +12178,7 @@ def validate_decision(decision, proposal_id):
         clean_scalar(decision.get("summary"), "abandoned decision summary", 1000)
         if decision.get("engine_release") not in {
             ENGINE_VERSION,
+            V5_2_2_ENGINE_VERSION,
             V5_2_1_ENGINE_VERSION,
             V5_2_0_ENGINE_VERSION,
             V5_1_2_ENGINE_VERSION,
@@ -12524,6 +12747,28 @@ def validate_resolution_effect(paths, state, conflict, resolution):
                 f"V{resolution['revision_after']:06d}, but that revision does "
                 f"not contain the chosen proposal's effect."
             )
+    elif choice == "dismiss":
+        pass
+    elif "kept_hash" in resolution:
+        current = find_entry(entries, conflict["key"])
+        if current is None:
+            current = accepted_cold_current_at_revision(
+                paths, state, conflict["key"], resolution["revision_after"]
+            )
+        actual_hash = line_hash(current["raw"]) if current else "absent"
+        if actual_hash != resolution["kept_hash"]:
+            raise BimriError(
+                f"resolved conflict {conflict['conflict_id']} names revision "
+                f"V{resolution['revision_after']:06d}, but that revision does "
+                "not preserve the recorded kept value."
+            )
+        if "kept_line" in resolution and (
+            (current["raw"] if current else None) != resolution["kept_line"]
+        ):
+            raise BimriError(
+                f"resolved conflict {conflict['conflict_id']} names revision "
+                f"V{resolution['revision_after']:06d}, but its kept line disagrees."
+            )
     else:
         current = conflict_current_at_revision(
             paths,
@@ -12532,13 +12777,22 @@ def validate_resolution_effect(paths, state, conflict, resolution):
             resolution["revision_after"],
             f"resolution {resolution['conflict_id']} preserved current",
         )
-        actual_hash = line_hash(current["raw"]) if current else "absent"
-        if actual_hash != conflict["current_hash"]:
-            raise BimriError(
-                f"resolved conflict {conflict['conflict_id']} names revision "
-                f"V{resolution['revision_after']:06d}, but that revision does "
-                "not preserve the recorded current value."
-            )
+        if choice != "dismiss":
+            actual_hash = line_hash(current["raw"]) if current else "absent"
+            expected_hash = conflict["current_hash"]
+            if actual_hash != expected_hash:
+                raise BimriError(
+                    f"resolved conflict {conflict['conflict_id']} names revision "
+                    f"V{resolution['revision_after']:06d}, but that revision does "
+                    "not preserve the recorded kept value."
+                )
+            if "kept_line" in resolution and (
+                (current["raw"] if current else None) != resolution["kept_line"]
+            ):
+                raise BimriError(
+                    f"resolved conflict {conflict['conflict_id']} names revision "
+                    f"V{resolution['revision_after']:06d}, but its kept line disagrees."
+                )
     return resolution
 
 
@@ -14139,6 +14393,10 @@ def render_conflict_review(
         ])
     else:
         lines.append("Live value: absent from current memory")
+    lines.append(
+        "Keep live with: --choose current --observed "
+        + subject_token(state["head_revision"], live)
+    )
     if snapshot:
         lines.extend([
             f'Snapshot when raised: "{entry_value(snapshot)}"',
@@ -15080,8 +15338,8 @@ def cmd_propose(paths, args):
             args.rationale or text, "proposal rationale", 4000
         )
         if tier == 3:
-            if operation != "set":
-                raise BimriError("Tier 3 currently supports set proposals only.")
+            if operation not in {"set", "close"}:
+                raise BimriError("Tier 3 currently supports set and close proposals only.")
             if confidence not in PATTERN_CONFIDENCE:
                 raise BimriError("Tier 3 requires a valid --confidence.")
             if not isinstance(observations, int) or observations < 1:
@@ -15469,9 +15727,15 @@ def check_settlement_targets(paths, state, proposal):
             raise BimriError(f"candidate {pid} is already settled or its record is unsafe.")
 
 
-def read_settlement(paths, state, pid):
-    file = settlement_path(paths, pid)
-    data = read_json_strict(file, file.name)
+def decision_can_settle(decision):
+    # An ordinary noop can confirm an identical value. A resolution noop
+    # explicitly records that this candidate was not chosen.
+    return decision.get("outcome") == "accepted" or (
+        decision.get("outcome") == "noop" and not decision.get("resolution_id")
+    )
+
+
+def validate_settlement_data(paths, state, pid, data, verify_dependencies=True):
     fields = {"settlement_schema", "bimri_version", "held_proposal_id", "settled_by",
               "settling_request_id", "authority", "summary", "recorded_at",
               "revision", "settlement_hash"}
@@ -15479,25 +15743,40 @@ def read_settlement(paths, state, pid):
             or data["held_proposal_id"] != pid or data["bimri_version"] != MEMORY_FORMAT_VERSION
             or data["settlement_hash"] != audit_record_seal(data, "settlement_hash")):
         raise BimriError(f"invalid settlement for {pid}; preserve and move aside its damaged file.")
-    candidate, held = held_candidate(paths, state, pid)
     revision = validate_revision_number(data["revision"], "settlement")
-    if not held["revision"] <= revision <= state["head_revision"]:
+    if revision > state["head_revision"]:
         raise BimriError("settlement revision is outside accepted history.")
     clean_scalar(data["summary"], "settlement summary", 1000)
     parse_timestamp(data["recorded_at"], "settlement time")
     if data["settled_by"] == "owner-dismissed":
         if data["authority"] != "human-asserted" or data["settling_request_id"] is not None:
             raise BimriError("invalid authority on owner dismissal.")
+        if verify_dependencies:
+            _candidate, held = held_candidate(paths, state, pid)
+            if revision < held["revision"]:
+                raise BimriError("settlement revision is outside accepted history.")
     else:
         source_id = validate_fixed_id(data["settled_by"], PROPOSAL_RE, "settling proposal ID")
-        source = authority_proposal(paths, state, source_id)
-        decision = validate_decision(read_json_strict(decision_path(paths, source_id), source_id), source_id)
-        if (decision["outcome"] not in {"accepted", "noop"} or decision["revision"] != revision
-                or pid not in source.get("settles", ()) or data["authority"] != "engine"
-                or data["settling_request_id"] != source.get("request_id")):
-            raise BimriError("settlement has no matching accepted proposal.")
-        verify_settling_proposal(source, candidate, held)
+        if data["authority"] != "engine":
+            raise BimriError("settlement has invalid engine authority.")
+        if verify_dependencies:
+            candidate, held = held_candidate(paths, state, pid)
+            if revision < held["revision"]:
+                raise BimriError("settlement revision is outside accepted history.")
+            source = authority_proposal(paths, state, source_id)
+            decision = validate_decision(read_json_strict(decision_path(paths, source_id), source_id), source_id)
+            if (not decision_can_settle(decision) or decision["revision"] != revision
+                    or pid not in source.get("settles", ())
+                    or data["settling_request_id"] != source.get("request_id")):
+                raise BimriError("settlement has no matching accepted proposal.")
+            verify_settling_proposal(source, candidate, held)
     return data
+
+
+def read_settlement(paths, state, pid):
+    file = settlement_path(paths, pid)
+    data = read_json_strict(file, file.name)
+    return validate_settlement_data(paths, state, pid, data, verify_dependencies=True)
 
 
 def settlement_record(pid, source, request_id, summary, revision, timestamp):
@@ -15511,7 +15790,7 @@ def settlement_record(pid, source, request_id, summary, revision, timestamp):
 
 def settle_from_proposal(paths, state, proposal, decision, request_id=None):
     settled = []
-    if decision.get("outcome") not in {"accepted", "noop"}:
+    if not decision_can_settle(decision):
         return settled
     source = proposal["proposal_id"]
     for pid in proposal.get("settles", []):
@@ -15736,6 +16015,10 @@ def cmd_recover_run(paths, run_ids, outcome, summary, abandon=False,
     if (dry_run or all_orphans) and not abandon:
         raise BimriError("--dry-run and --all-orphans require --abandon.")
     if not abandon:
+        if not human_approved:
+            raise BimriError(
+                "recover-run requires --human-approved on the owner's word."
+            )
         for rid in run_ids:
             cmd_close(paths, run_id=rid, outcome=outcome, summary=summary)
         return
@@ -15743,6 +16026,23 @@ def cmd_recover_run(paths, run_ids, outcome, summary, abandon=False,
         raise BimriError("--abandon requires --human-approved on the owner's word.")
     with existing_store_lock(paths):
         state = load_current_state_read_only(paths, allow_checkpoint=True)
+        existing_marker = load_audit_transition(paths)
+        if (
+            not dry_run
+            and existing_marker is not None
+            and existing_marker["kind"] == "authority"
+            and existing_marker["operation"] == "abandon-run"
+        ):
+            marker_run = existing_marker.get("run_id")
+            if all_orphans or marker_run in run_ids:
+                state = finish_abandon_run(paths, state, existing_marker)
+                print(
+                    f"BIMRI: run {marker_run} closed. "
+                    f"Memory: abandoned {len(existing_marker['scope']['undecided'])}."
+                )
+                run_ids = [item for item in run_ids if item != marker_run]
+                if not all_orphans and not run_ids:
+                    return
         selected = orphan_candidates(state) if all_orphans else run_ids
         for rid in selected:
             records = legacy_cleanup_inputs(paths, state, rid)
@@ -15930,7 +16230,9 @@ def validate_save_intent(intent):
             "only a direct owner statement (--source user) may be confirmed."
         )
     tags = intent["tags"]
-    if not isinstance(tags, list) or clean_tags(tags) != tags:
+    if tags is not None and tags != "" and (
+        not isinstance(tags, list) or clean_tags(tags) != tags
+    ):
         raise BimriError("save intent tags are invalid.")
     _optional_intent_text(intent["text"], "memory text", 4000)
     _optional_intent_text(intent["rationale"], "proposal rationale", 4000)
@@ -15987,7 +16289,10 @@ def build_save_intent(args, observed):
         "status": args.status,
         "trust": args.trust,
         "source": args.source,
-        "tags": clean_tags(args.tags) if args.tags is not None else [],
+        # A compact receipt retains the intent hash but not the producer.
+        # Keep the literal clear distinct from both omission (null) and the
+        # inherited tags of v5.2.0-2 ([]), even after the full ticket is gone.
+        "tags": clean_tags(args.tags) if args.tags else args.tags,
         "text": text(args.text, "memory text", 4000),
         "rationale": text(args.rationale, "proposal rationale", 4000),
         "confidence": args.confidence,
@@ -16063,6 +16368,7 @@ def validate_save_ticket(paths, record, expected_id, directory):
         raise BimriError("save ticket BIMRI version is invalid.")
     if record["engine_release"] not in {
         ENGINE_VERSION,
+        V5_2_2_ENGINE_VERSION,
         V5_2_1_ENGINE_VERSION,
         V5_2_0_ENGINE_VERSION,
         V5_1_2_ENGINE_VERSION,
@@ -16274,6 +16580,7 @@ SAVE_RECEIPTS_NAME_RE = re.compile(r"receipts-(\d{4}-\d{2})\.tsv")
 # D2.7: a finished ticket stays a JSON file while it is this many days old
 # or younger by today(); compaction then moves it into its month's receipts.
 SAVE_TICKET_KEEP_DAYS = 7
+SAVE_COMPACTION_BATCH_SIZE = 128
 SAVE_RECEIPT_DAMAGE_LIMIT = 20
 
 
@@ -16412,7 +16719,7 @@ def save_ticket_age_days(ticket, current):
     return (current - finished_on).days
 
 
-def compact_save_tickets(paths):
+def compact_save_tickets(paths, *, names=None):
     """D2.7 ticket compaction, run by `maintain` and a PASSED `doctor`
     (never by a save).
 
@@ -16441,7 +16748,9 @@ def compact_save_tickets(paths):
         marker["scope"].get("request_id") if marker is not None else None
     )
     by_month = {}
-    for name in list_save_ticket_names(paths, "done"):
+    if names is None:
+        names = list_save_ticket_names(paths, "done")
+    for name in names:
         if name == in_flight:
             summary["kept"] += 1
             continue
@@ -16643,8 +16952,8 @@ def build_save_proposal(paths, state, intent, base_entry, plan, head_entries,
         else "active"
     )
     tags = (
-        list(intent["tags"])
-        if intent["tags"]
+        clean_tags(intent["tags"])
+        if intent["tags"] not in (None, [])
         else clean_tags(base_entry.get("tags", "") if base_entry else "")
     )
     confidence = intent["confidence"] or (
@@ -16681,8 +16990,8 @@ def build_save_proposal(paths, state, intent, base_entry, plan, head_entries,
         intent["rationale"] or text, "proposal rationale", 4000
     )
     if tier == 3:
-        if operation != "set":
-            raise BimriError("Tier 3 currently supports set proposals only.")
+        if operation not in {"set", "close"}:
+            raise BimriError("Tier 3 currently supports set and close proposals only.")
         if confidence not in PATTERN_CONFIDENCE:
             raise BimriError("Tier 3 requires a valid --confidence.")
         if not isinstance(observations, int) or observations < 1:
@@ -16782,19 +17091,21 @@ def preflight_save(paths, state, intent, observed, plan):
     verdict = "proceed"
     final_stale = False
     storage = observed["storage"]
+    if observed["revision"] > head_revision:
+        raise BimriError(
+            "the observed head token names no accepted revision."
+            if storage == "head"
+            else "the observed token names no accepted revision."
+        )
     if storage == "head":
-        if live is not None and live.get("storage") == "cold":
-            # A head token covers the hot view only (section 03 L18).
-            verdict, final_stale = "stale", True
-        elif observed["revision"] == head_revision:
+        if observed["revision"] == head_revision:
             if observed["key_hash"] != head_hash:
                 raise BimriError(
                     "the observed head token names no accepted revision."
                 )
-        elif observed["revision"] > head_revision:
-            raise BimriError(
-                "the observed head token names no accepted revision."
-            )
+            if live is not None and live.get("storage") == "cold":
+                # A current head token covers the hot view only (section 03 L18).
+                verdict, final_stale = "stale", True
         else:
             relative = _scoped_revision_path(observed["revision"])
             digest = scoped_protected_file_hash(paths, relative)
@@ -16822,11 +17133,9 @@ def preflight_save(paths, state, intent, observed, plan):
             if seen is None:
                 if live is not None:
                     verdict = "stale"
-            elif (
-                live is None
-                or live.get("storage") == "cold"
-                or line_hash(seen["raw"]) != live_hash
-            ):
+                    if live.get("storage") == "cold":
+                        final_stale = True
+            elif live is None or line_hash(seen["raw"]) != live_hash:
                 verdict = "stale"
     elif observed["key_hash"] != live_hash:
         verdict = "stale"
@@ -17304,8 +17613,10 @@ def resume_save_preflight(paths, state, ticket, marker):
     # replanned by this release before the marker was written. Try the old
     # producer only when its bytes reproduce the already-sealed digest.
     producer = ticket["engine_release"]
-    if (producer in {V5_2_0_ENGINE_VERSION, V5_2_1_ENGINE_VERSION}
-            and sha256_text(proposal_file_text(proposal)) != ticket["proposal_sha256"]):
+    if (
+        producer in {V5_2_0_ENGINE_VERSION, V5_2_1_ENGINE_VERSION, V5_2_2_ENGINE_VERSION}
+        and sha256_text(proposal_file_text(proposal)) != ticket["proposal_sha256"]
+    ):
         historical = copy.deepcopy(proposal)
         historical["preflight_receipt"]["engine_release"] = producer
         if sha256_text(proposal_file_text(historical)) == ticket["proposal_sha256"]:
@@ -18270,11 +18581,30 @@ def fence_new_save_ticket(paths, state):
         paths.validated_audit_witness = witness
 
 
+def _ticket_matches_intent(ticket, where, intent, intent_hash):
+    if ticket["intent_hash"] == intent_hash:
+        return True
+    if intent.get("tags") is None:
+        legacy_intent = dict(intent)
+        legacy_intent["tags"] = []
+        legacy_hash = audit_witness_digest(legacy_intent)
+        if ticket["intent_hash"] == legacy_hash:
+            if where == "receipt":
+                return True
+            if ticket.get("engine_release") in {
+                V5_2_0_ENGINE_VERSION,
+                V5_2_1_ENGINE_VERSION,
+                V5_2_2_ENGINE_VERSION,
+            }:
+                return True
+    return False
+
+
 def save_request(paths, state, request_id, actor, intent, intent_hash, observed):
     """L3 to L9 for one request. Returns (finished ticket, replayed)."""
     where, ticket = lookup_save_ticket(paths, request_id)
     if ticket is not None:
-        if ticket["intent_hash"] != intent_hash:
+        if not _ticket_matches_intent(ticket, where, intent, intent_hash):
             raise BimriError(
                 f"request {request_id} was already used with different content"
             )
@@ -18356,7 +18686,7 @@ def finished_save_replay(paths, state, request_id, intent, intent_hash):
     content, an admitted ticket and a refusal that allocated nothing are
     left to save_request."""
     where, ticket = lookup_save_ticket(paths, request_id)
-    if ticket is None or ticket["intent_hash"] != intent_hash:
+    if ticket is None or not _ticket_matches_intent(ticket, where, intent, intent_hash):
         return None
     if where == "receipt":
         if ticket["outcome"] == "failed" and ticket["run_id"] is None:
@@ -18980,7 +19310,7 @@ def verify_conflict_candidates(paths, conflict):
     validate_conflict_record(paths, conflict, verify_candidates=True)
 
 
-def finalize_conflict_decisions(paths, resolution):
+def finalize_conflict_decisions(paths, state, resolution):
     resolution = validate_resolution_record(resolution)
     if resolution["status"] != "resolved":
         raise BimriError("cannot finalize decisions from an unfinished resolution.")
@@ -19029,6 +19359,25 @@ def finalize_conflict_decisions(paths, resolution):
     for path, updated in planned:
         atomic_write_json(path, updated)
 
+    # A durable resolution can outlast a crash anywhere in this loop,
+    # including after the decisions but before the last settlement.
+    if chosen not in resolution["proposal_ids"]:
+        return []
+    source_proposal = authority_proposal(paths, state, chosen)
+    if not source_proposal.get("settles"):
+        return []
+    final_decision = validate_decision(
+        read_json_strict(decision_path(paths, chosen), f"decision {chosen}"),
+        chosen,
+    )
+    return settle_from_proposal(
+        paths,
+        state,
+        source_proposal,
+        final_decision,
+        request_id=source_proposal.get("request_id"),
+    )
+
 
 def recover_interrupted_authority(paths, state):
     """Silently finalize effects already committed by the atomic state head."""
@@ -19054,18 +19403,11 @@ def recover_interrupted_authority(paths, state):
         )
         validate_resolution_effect(paths, state, conflict, resolution)
         intended = resolution["intended_revision_after"]
-        committed = False
-        if resolution["choice"] in {"current", "dismiss"}:
-            recorded = conflict_current_at_revision(
-                paths,
-                state,
-                conflict,
-                intended,
-                f"resolution {path.stem} intended preserved current",
-            )
-            recorded_hash = line_hash(recorded["raw"]) if recorded else "absent"
-            committed = recorded_hash == conflict["current_hash"]
-        elif intended == state["head_revision"]:
+        # Keep and dismiss have no memory write to replay. The completed
+        # effect validator below proves the frozen conflict at revision_before
+        # and the kept value (if any) at the separate intended revision.
+        committed = resolution["choice"] in {"current", "dismiss"}
+        if not committed and intended == state["head_revision"]:
             proposal = human_confirmed_proposal(
                 authority_proposal(paths, state, resolution["choice"]),
                 preserve_source=(
@@ -19098,7 +19440,7 @@ def recover_interrupted_authority(paths, state):
         )
         validate_resolution_effect(paths, state, conflict, completed)
         atomic_write_json(path, completed)
-        finalize_conflict_decisions(paths, completed)
+        finalize_conflict_decisions(paths, state, completed)
         changed = True
 
     for path in sorted(paths.decisions.glob("R*-Q*.json")):
@@ -19427,7 +19769,22 @@ def candidate_effect_at_revision(
     candidate = human_confirmed_proposal(
         proposal, preserve_source=preserve_source
     )
-    return proposal_equivalent(candidate, current)
+    if proposal_equivalent(candidate, current):
+        return True
+    if (
+        proposal["tier"] in {1, 2}
+        and current is not None
+        and current.get("source") == "user"
+        and current.get("trust") == "confirmed"
+    ):
+        # Protocol section 6 & section 9.3: an independent later confirmed owner
+        # save makes the candidate's post-state true cleanly without writing a
+        # synthetic resolution or rewriting the agent candidate's provenance.
+        owner_candidate = human_confirmed_proposal(
+            proposal, preserve_source=False
+        )
+        return proposal_equivalent(owner_candidate, current)
+    return False
 
 
 def derive_contested_satisfaction(paths, state, decision, conflict):
@@ -19625,7 +19982,7 @@ def begin_resolve_write(paths, state, conflict_id):
     )
 
 
-def cmd_resolve(paths, conflict_id, choice, human_approved=False):
+def cmd_resolve(paths, conflict_id, choice, human_approved=False, observed=None):
     conflict_id = validate_fixed_id(conflict_id, CONFLICT_RE, "conflict ID")
     choice = clean_scalar(choice, "resolution choice", 80)
     with engine_lock(paths):
@@ -19665,9 +20022,8 @@ def cmd_resolve(paths, conflict_id, choice, human_approved=False):
             validate_resolution_effect(paths, state, conflict, existing)
         validate_conflict_candidate_decisions(paths, conflict, existing)
         if existing and existing["status"] == "resolved":
-            validate_resolution_effect(paths, state, conflict, existing)
             begin_resolve_write(paths, state, conflict_id)
-            finalize_conflict_decisions(paths, existing)
+            finalize_conflict_decisions(paths, state, existing)
             refresh_audit_witness_after_trusted_write(paths, state)
             print(
                 f"BIMRI: {conflict_id} already resolved as "
@@ -19722,19 +20078,6 @@ def cmd_resolve(paths, conflict_id, choice, human_approved=False):
             and choice in {"current", "dismiss"}
         ):
             intended = existing["intended_revision_after"]
-            recorded = conflict_current_at_revision(
-                paths,
-                state,
-                conflict,
-                intended,
-                f"resolution {conflict_id} intended preserved current",
-            )
-            recorded_hash = line_hash(recorded["raw"]) if recorded else "absent"
-            if recorded_hash != conflict["current_hash"]:
-                raise BimriError(
-                    "applying resolution intended revision does not preserve "
-                    "the owner's recorded current choice."
-                )
             resolution = dict(existing)
             resolution.update({
                 "bimri_version": resolution_version,
@@ -19752,7 +20095,7 @@ def cmd_resolve(paths, conflict_id, choice, human_approved=False):
             validate_resolution_effect(paths, state, conflict, resolution)
             begin_resolve_write(paths, state, conflict_id)
             atomic_write_json(resolution_path, resolution)
-            finalize_conflict_decisions(paths, resolution)
+            finalize_conflict_decisions(paths, state, resolution)
             refresh_audit_witness_after_trusted_write(paths, state)
             print(f"BIMRI: {conflict_id} resolved with {choice}.")
             return resolution
@@ -19832,17 +20175,48 @@ def cmd_resolve(paths, conflict_id, choice, human_approved=False):
                 )
                 begin_resolve_write(paths, state, conflict_id)
                 atomic_write_json(resolution_path, resolution)
-                finalize_conflict_decisions(paths, resolution)
+                finalize_conflict_decisions(paths, state, resolution)
                 refresh_audit_witness_after_trusted_write(paths, state)
                 print(f"BIMRI: {conflict_id} resolved with {choice}.")
                 return resolution
 
-        if actual_hash != conflict.get("current_hash"):
+        moved_past_snapshot = actual_hash != conflict.get("current_hash")
+        if choice == "current":
+            # Legacy callers can still attest the frozen conflict value.
+            # After a move, only the token shown alongside the reviewed
+            # subject can identify the value the owner actually chose.
+            seen = parse_observed_token(observed) if observed is not None else None
+            if (moved_past_snapshot and seen is None) or (
+                seen is not None and (
+                    seen["storage"] == "head"
+                    or seen["revision"] > state["head_revision"]
+                    or seen["key_hash"] != actual_hash
+                )
+            ):
+                raise BimriError(
+                    f"review {conflict_id} again before keeping the live value. "
+                    "Use --observed with the subject token from that review."
+                )
+        if moved_past_snapshot and choice not in {"current", "dismiss"}:
             raise BimriError(
                 "memory changed after this question was raised. Ask the agent "
                 "to review the latest state before resolving it."
             )
 
+        # Cooling can move an unchanged line out of the hot snapshot.
+        changed_residency = (
+            conflict.get("extra", {}).get("current_storage") == "hot"
+            and current is not None and current.get("storage") == "cold"
+        )
+        revision_before = (
+            existing.get("revision_before")
+            if existing
+            else (
+                conflict_snapshot_revision(paths, state, conflict)
+                if moved_past_snapshot or changed_residency
+                else state["head_revision"]
+            )
+        )
         resolution = {
             "bimri_version": resolution_version,
             "conflict_id": conflict_id,
@@ -19853,16 +20227,18 @@ def cmd_resolve(paths, conflict_id, choice, human_approved=False):
             ),
             "by": "user",
             "proposal_ids": proposal_ids,
-            "revision_before": (
-                existing.get("revision_before")
-                if existing else state["head_revision"]
-            ),
+            "revision_before": revision_before,
             "intended_revision_after": (
                 state["head_revision"]
                 if choice in {"current", "dismiss"}
                 else next_commit_revision_number(paths, state)
             ),
         }
+        if choice == "current" and (moved_past_snapshot or changed_residency):
+            resolution["kept_hash"] = actual_hash
+            resolution["kept_line"] = (
+                current["raw"] if current is not None else None
+            )
         if preserve_source:
             resolution["authority"] = "human-asserted"
         if (
@@ -19932,7 +20308,7 @@ def cmd_resolve(paths, conflict_id, choice, human_approved=False):
         )
         validate_resolution_effect(paths, state, conflict, resolution)
         atomic_write_json(resolution_path, resolution)
-        finalize_conflict_decisions(paths, resolution)
+        finalize_conflict_decisions(paths, state, resolution)
         refresh_audit_witness_after_trusted_write(paths, state)
     print(f"BIMRI: {conflict_id} resolved with {choice}.")
     return resolution
@@ -20043,6 +20419,15 @@ def validate_authority_record_data(
                 allow_recoverable_applying=allow_recoverable_applying,
             )
         return resolution
+    if kind == "settlement":
+        validate_fixed_id(record_id, PROPOSAL_RE, "settlement record ID")
+        return validate_settlement_data(
+            paths,
+            state,
+            record_id,
+            data,
+            verify_dependencies=verify_dependencies,
+        )
     raise BimriError("unsupported authority kind.")
 
 
@@ -20369,7 +20754,11 @@ def owner_repair_session_paths(paths):
     """
     allowed = set()
     for directory in (
-        paths.proposals, paths.decisions, paths.conflicts, paths.resolutions
+        paths.proposals,
+        paths.decisions,
+        paths.conflicts,
+        paths.resolutions,
+        paths.settlements,
     ):
         try:
             children = list(directory.glob("*.json"))
@@ -20806,7 +21195,7 @@ def history_recall_records(archive_rows, current_cold_effects):
     """
     historical = {}
     reason_rank = {"cooled": 0, "replaced": 1, "closed": 2}
-    for record in archive_rows:
+    for seq, record in enumerate(archive_rows):
         if (
             record["proposal_id"], record["raw_line"], record["reason"]
         ) in current_cold_effects:
@@ -20816,11 +21205,13 @@ def history_recall_records(archive_rows, current_cold_effects):
         if (
             existing is None
             or reason_rank.get(record["reason"], 1)
-            > reason_rank.get(existing["reason"], 1)
+            > reason_rank.get(existing[1]["reason"], 1)
         ):
-            historical[generation_key] = record
+            historical[generation_key] = (seq, record)
+        else:
+            historical[generation_key] = (seq, existing[1])
     records = []
-    for record in historical.values():
+    for seq, record in historical.values():
         entry = record["entry"]
         if entry is None:
             entry = parse_entry_line(record["raw_line"])
@@ -20833,6 +21224,7 @@ def history_recall_records(archive_rows, current_cold_effects):
             "trust": entry.get("trust", ""),
             "source": entry.get("source", ""),
             "typed": typed_recall_fields(entry),
+            "_history_seq": seq,
         })
     return records
 
@@ -21293,7 +21685,9 @@ def _manifest_bound_bytes(paths, path, m0_by_path):
     return content
 
 
-def checkpoint_recall_records(paths, state, hot_entries, m0, f0, current_words=None):
+def checkpoint_recall_records(
+    paths, state, hot_entries, m0, f0, current_words=None, include_filler=False
+):
     """Build ``recall_records``'s records from the checkpoint, or None.
 
     HOT from the validated head, COLD from ``state.cold_current`` (inside
@@ -21342,7 +21736,7 @@ def checkpoint_recall_records(paths, state, hot_entries, m0, f0, current_words=N
         # bytes once per matched month, even when many results share a month.
         months = {state["cold_current"][record["key"]]["archived_on"][:7]
                   for record in records if record["location"] == "COLD"
-                  and current_query_score(record, current_words)}
+                  and current_query_score(record, current_words, include_filler=include_filler)}
         for month in months:
             if _manifest_bound_bytes(paths, paths.archive / (month + ".md"), m0_by_path) is None:
                 return None
@@ -21408,7 +21802,7 @@ def checkpoint_recall_records(paths, state, hot_entries, m0, f0, current_words=N
     return records
 
 
-def warm_search_records(paths, current_words=None):
+def warm_search_records(paths, current_words=None, include_filler=False):
     """(state, records) for a warm search, or None when the checkpoint
     cannot serve it."""
     checkpoint = checkpoint_search_state(paths)
@@ -21416,8 +21810,10 @@ def warm_search_records(paths, current_words=None):
         return None
     state, hot_entries, _witness, m0, f0 = checkpoint
     try:
-        records = checkpoint_recall_records(paths, state, hot_entries, m0, f0,
-                                            current_words=current_words)
+        records = checkpoint_recall_records(
+            paths, state, hot_entries, m0, f0,
+            current_words=current_words, include_filler=include_filler,
+        )
         return None if records is None else (state, records)
     except BimriError as exc:
         if str(exc).startswith("archive authority/recovery corruption in "):
@@ -21430,22 +21826,58 @@ def warm_search_records(paths, current_words=None):
 
 
 QUERY_FILLER = frozenset(
-    "a an are can do does for how i in is it may me my of on our the to "
-    "what when which with".split()
+    "a about am an and any are as at be been being but by can could did do does "
+    "for from had has have he her hers him his how i if in into is it its may me "
+    "my of on or our should so that the their theirs them there these they this "
+    "those to was we were what when where which who whom whose why will with "
+    "would you your yours".split()
 )
 
 
+def _normalize_lexical_text(text):
+    normalized = (
+        str(text or "")
+        .casefold()
+        .replace("\u2019", "'")
+        .replace("\u2018", "'")
+    )
+    normalized = re.sub(r"(\w+)'s\b", r"\1", normalized, flags=re.UNICODE)
+    normalized = re.sub(
+        r"(\w+)'(?:re|ve|ll|d|m)\b", r"\1", normalized, flags=re.UNICODE
+    )
+    normalized = re.sub(r"(\w+)'t\b", r"\1t", normalized, flags=re.UNICODE)
+    return normalized
+
+
+def _all_lexical_words(text):
+    return set(
+        re.findall(
+            r"[^\W_]+",
+            _normalize_lexical_text(text),
+            flags=re.UNICODE,
+        )
+    )
+
+
+def _uppercase_codes(text):
+    return {word.casefold() for word in re.findall(r"[^\W_]+", text)
+            if len(word) == 2 and word.isupper()}
+
+
 def current_query_words(text):
-    return set(re.findall(r"[^\W_]+", text.casefold(), flags=re.UNICODE)) - QUERY_FILLER
+    # "in" can introduce a place, while "IN" can be the place itself.
+    return (_all_lexical_words(text) - QUERY_FILLER) | _uppercase_codes(text)
 
 
-def current_query_score(record, words):
+def current_query_score(record, words, include_filler=False):
     """Match every content word against an accepted record and its saved aliases."""
     if record["location"] not in {"HOT", "COLD"} or not words:
         return 0
-    tags = current_query_words(" ".join(record.get("typed", {}).get("tags") or []))
-    key = current_query_words(record["key"])
-    detail = current_query_words(record.get("detail", ""))
+    extract = _all_lexical_words if include_filler else current_query_words
+    # Keys and tags are stored lowercase, including deliberate codes.
+    tags = _all_lexical_words(" ".join(record.get("typed", {}).get("tags") or []))
+    key = _all_lexical_words(record["key"])
+    detail = extract(record.get("detail", ""))
     if not words.issubset(key | detail | tags):
         return 0
     return 1 + len(words & key) * 2 + len(words & tags)
@@ -21467,13 +21899,19 @@ def cmd_recall(
         raise BimriError("recall limit cannot exceed 500.")
     exact_key = clean_key(key) if key is not None else None
     search_text = (
-        clean_scalar(query, "recall query", 500).casefold()
+        clean_scalar(query, "recall query", 500)
         if query is not None else None
     )
     search_tokens = (
-        re.findall(r"[^\W_]+" if current else r"[a-z0-9]+", search_text)
+        re.findall(
+            r"[^\W_]+",
+            _normalize_lexical_text(search_text),
+            flags=re.UNICODE,
+        )
         if search_text is not None else []
     )
+    short_terms = {token for token in search_tokens if len(token) == 2}
+    code_terms = _uppercase_codes(search_text or "") & QUERY_FILLER
     if search_text is not None and (not search_tokens or len(search_tokens) > 32):
         raise BimriError("recall query must contain 1 to 32 lexical tokens.")
     # Section 06 4.2 / section 05 5: A an exact current read is warm from
@@ -21484,14 +21922,25 @@ def cmd_recall(
     # which never publishes, condemns or reconciles (D5.3.3).
     state = None
     records = None
-    current_words = current_query_words(search_text) if current else None
+    all_filler_fallback = False
+    if current:
+        current_words = current_query_words(search_text)
+        if not current_words:
+            current_words = _all_lexical_words(search_text)
+            all_filler_fallback = True
+    else:
+        current_words = None
     if search_text is not None and not audit:
         with existing_store_lock(paths):
-            warm = warm_search_records(paths, current_words)
+            warm = warm_search_records(
+                paths, current_words, include_filler=all_filler_fallback
+            )
             if warm is None and reconcile_engine_checkpoint_for_exact_read(
                 paths
             ):
-                warm = warm_search_records(paths, current_words)
+                warm = warm_search_records(
+                    paths, current_words, include_filler=all_filler_fallback
+                )
         if warm is not None:
             state, records = warm
     if records is None and (history or search_text is not None or audit):
@@ -21521,31 +21970,44 @@ def cmd_recall(
             if not history and record["location"] == "HISTORY":
                 continue
         elif current:
-            score = current_query_score(record, current_words)
+            score = current_query_score(
+                record, current_words, include_filler=all_filler_fallback
+            )
             if not score:
                 continue
             scores[record["id"]] = score
         else:
             typed = record.get("typed", {})
-            haystack = " ".join(
-                [
-                    str(record.get(field, ""))
-                    for field in (
-                        "key", "id", "detail", "reason", "location",
-                        "trust", "source",
-                    )
-                ]
-                + list(typed.get("tags", []) or [])
-                + [str(typed.get("falsifier", "") or "")]
-            ).casefold()
+            haystack = _normalize_lexical_text(
+                " ".join(
+                    [
+                        str(record.get(field, ""))
+                        for field in (
+                            "key", "id", "detail", "reason", "location",
+                            "trust", "source",
+                        )
+                    ]
+                    + list(typed.get("tags", []) or [])
+                    + [str(typed.get("falsifier", "") or "")]
+                )
+            )
             if not all(token in haystack for token in search_tokens):
                 continue
+            # Metadata such as "user" must not satisfy a region like "US".
+            if short_terms and not short_terms.issubset(_all_lexical_words(haystack)):
+                continue
+            if code_terms:
+                labels = " ".join([record["key"]] + list(typed.get("tags") or []))
+                prose = record.get("detail", "") + " " + (typed.get("falsifier") or "")
+                if not code_terms.issubset(_all_lexical_words(labels) | _uppercase_codes(prose)):
+                    continue
         matches.append(record)
     location_rank = {"HOT": 0, "COLD": 1, "HELD": 2, "HISTORY": 3}
     matches.sort(
         key=lambda item: (
             -scores.get(item["id"], 0),
             location_rank.get(item["location"], 9),
+            -item.get("_history_seq", 0) if item["location"] == "HISTORY" else 0,
             item["key"],
             item["id"],
             item["reason"],
@@ -21576,8 +22038,7 @@ def cmd_recall(
                 **record.get("typed", {})
             )
             if (
-                exact_key is not None
-                and record["location"] in {"HOT", "COLD"}
+                record["location"] in {"HOT", "COLD"}
                 and record.get("raw") is not None
             ):
                 item["token"] = record_token(record)
@@ -21832,10 +22293,69 @@ def cmd_review_core(paths, compare):
                      ensure_ascii=True, indent=2))
 
 
+def clean_safe_temp_litter(paths):
+    """Only clean engine directories. Project-root files belong to the owner."""
+    temp_files = set()
+    for directory in paths.dirs:
+        if path_is_redirected(directory) or not directory.is_dir():
+            continue
+        for pattern in (".bimri-tmp-*", ".bimri-new-*"):
+            temp_files.update(directory.glob(pattern))
+    cleaned = []
+    touched_parents = set()
+    for path in sorted(temp_files):
+        if not re.fullmatch(r"[.]bimri-(?:tmp|new)-[a-z0-9_]{6,8}", path.name):
+            continue
+        if path_is_redirected(path) or not path.is_file():
+            continue
+        relative = path.relative_to(paths.root).as_posix()
+        try:
+            _unlink_with_windows_retry(path)
+        except OSError:
+            continue
+        cleaned.append(relative)
+        touched_parents.add(path.parent)
+    for parent in sorted(touched_parents):
+        fsync_directory(parent)
+    return cleaned
+
+
+def _filter_cleaned_temp_warnings(warnings, cleaned):
+    if not cleaned:
+        return list(warnings)
+    cleaned_set = set(cleaned)
+    filtered = []
+    for item in warnings:
+        if item.startswith("abandoned temporary file "):
+            rel = item[len("abandoned temporary file "):].split(";", 1)[0].replace("\\", "/")
+            if rel in cleaned_set:
+                continue
+        filtered.append(item)
+    for rel in cleaned:
+        filtered.append(f"cleaned abandoned temporary file {rel}.")
+    return filtered
+
+
+def _cleaned_hits_witness_root(cleaned):
+    prefixes = tuple(f".bimri/{name}/" for name in AUDIT_WITNESS_ROOT_NAMES)
+    return any(rel.startswith(prefixes) for rel in cleaned)
+
+
 def cmd_maintain(paths):
     with engine_lock(paths):
         state = load_or_initialize(paths)
         sync_generated_view(paths, state)
+        if (
+            not load_audit_blocked_issues(paths)
+            and not (
+                paths.audit_transition.exists()
+                or paths.audit_transition.is_symlink()
+            )
+            and not authority_has_unsettled_records(paths)
+        ):
+            cleaned = clean_safe_temp_litter(paths)
+            for rel in cleaned:
+                print(f"BIMRI: cleaned abandoned temporary file {rel}.")
         require_full_governance_healthy(paths, state)
         content = revision_path(paths, state["head_revision"]).read_text(encoding="utf-8")
         _, entries, errors = parse_hot(content)
@@ -22280,7 +22800,89 @@ def status_run_rows(paths, state, facts):
     return rows
 
 
-def collect_status_report(paths, state, runs=False):
+def _unsettled_held_ids(paths, facts=None):
+    if facts is not None:
+        return sorted(facts["held"])
+    if path_is_redirected(paths.decisions) or not paths.decisions.is_dir():
+        return []
+    held_ids = []
+    for path in sorted(paths.decisions.glob("R*-Q*.json")):
+        if not PROPOSAL_RE.fullmatch(path.stem) or path.is_symlink() or not path.is_file():
+            continue
+        if settlement_path(paths, path.stem).exists():
+            continue
+        decision = status_small_json(path, path.name)
+        if decision is not None and decision.get("outcome") == "held":
+            held_ids.append(path.stem)
+    return held_ids
+
+
+def collect_held_records(paths, facts=None):
+    rows = []
+    for proposal_id in _unsettled_held_ids(paths, facts=facts):
+        decision = status_small_json(
+            paths.decisions / f"{proposal_id}.json", f"{proposal_id}.json"
+        )
+        proposal = status_small_json(
+            paths.proposals / f"{proposal_id}.json", f"{proposal_id}.json"
+        )
+        rows.append({
+            "proposal_id": proposal_id,
+            "key": proposal.get("key") if proposal else None,
+            "tier": proposal.get("tier") if proposal else None,
+            "operation": proposal.get("operation") if proposal else None,
+            "reason": decision.get("reason") if decision else None,
+            "message": (
+                HOLD_MESSAGES.get(
+                    decision.get("reason"), STATUS_HELD_DEFAULT_MESSAGE
+                )
+                if decision and isinstance(decision.get("reason"), str)
+                else STATUS_HELD_DEFAULT_MESSAGE
+            ),
+            "trust": proposal.get("trust") if proposal else None,
+            "source": proposal.get("source") if proposal else None,
+            "created_at": proposal.get("created_at") if proposal else None,
+            "text": proposal.get("text") if proposal else None,
+        })
+    return rows
+
+
+def cmd_held(paths, output="tsv"):
+    if output not in {"tsv", "json"}:
+        raise BimriError("held output must be tsv or json.")
+    with existing_store_lock(paths):
+        state, _warm = load_listing_state(paths)
+        facts = checkpoint_facts(paths, state)
+        rows = collect_held_records(paths, facts=facts)
+    if output == "json":
+        print(
+            json.dumps(
+                {"held": rows, "total": len(rows)},
+                ensure_ascii=False,
+                sort_keys=True,
+            )
+        )
+        return 0
+    if not rows:
+        print("BIMRI: no unsettled held proposals.")
+        return 0
+    print(f"BIMRI held proposals ({len(rows)}):")
+    for row in rows:
+        print(
+            "\t".join((
+                "HELD",
+                row["proposal_id"],
+                row["key"] or "?",
+                row["reason"] or "?",
+                row["trust"] or "",
+                row["source"] or "",
+                row["text"] or "<file unreadable>",
+            ))
+        )
+    return 0
+
+
+def collect_status_report(paths, state, runs=False, held=False):
     """Build the quick status from state and a few small files (D5.1).
 
     Reads: the head revision once, the blocked record, the transition marker
@@ -22307,7 +22909,7 @@ def collect_status_report(paths, state, runs=False):
     )
     issues = recorded_recovery_issues(paths, state)
     checkpoint_line, facts = status_checkpoint(paths, state, issues)
-    held_ids = sorted(facts["held"]) if facts is not None else None
+    held_ids = _unsettled_held_ids(paths, facts) if held or facts is not None else None
     ticket_total, ticket_lines = unfinished_save_summary(
         paths, STATUS_DETAIL_LIMIT
     )
@@ -22345,7 +22947,10 @@ def collect_status_report(paths, state, runs=False):
         f"Held candidates: {'?' if held_ids is None else len(held_ids)} | "
         f"Unfinished saves: {ticket_total}"
     )
-    for proposal_id in (held_ids or [])[:STATUS_DETAIL_LIMIT]:
+    shown_held = held_ids or []
+    if not held:
+        shown_held = shown_held[:STATUS_DETAIL_LIMIT]
+    for proposal_id in shown_held:
         lines.append(status_held_line(paths, proposal_id))
     lines.append(
         "Open conflicts: "
@@ -22375,7 +22980,7 @@ def print_status_report(report, sync_error=None):
     print_authority_recovery(report["issues"])
 
 
-def cmd_status(paths, runs=False):
+def cmd_status(paths, runs=False, held=False):
     """Short truthful report from current state: no audit, no history scan.
 
     D5.1: ``load_or_initialize`` without the cold-store audit (a live save
@@ -22394,7 +22999,7 @@ def cmd_status(paths, runs=False):
                 sync_generated_view(paths, state)
             except (BimriError, OSError, UnicodeError) as exc:
                 sync_error = str(exc)
-        report = collect_status_report(paths, state, runs=runs)
+        report = collect_status_report(paths, state, runs=runs, held=held)
     print_status_report(report, sync_error)
     return report["exit_code"]
 
@@ -22409,7 +23014,11 @@ def restore_receipt_issues(paths):
             kind = receipt.get("record_kind")
             if kind not in AUTHORITY_KINDS:
                 raise BimriError("authority restore receipt kind is invalid.")
-            regex = PROPOSAL_RE if kind in {"proposal", "decision"} else CONFLICT_RE
+            regex = (
+                PROPOSAL_RE
+                if kind in {"proposal", "decision", "settlement"}
+                else CONFLICT_RE
+            )
             record_id = validate_fixed_id(
                 receipt.get("record_id"), regex, "restore receipt record ID"
             )
@@ -22849,32 +23458,55 @@ def read_only_store_audit(
         write_witness=False,
         audit_blocked=True,
     )
-    transition_note = None
+    marker = None
+    marker_error = None
     if paths.audit_transition.exists() or paths.audit_transition.is_symlink():
         try:
             marker = load_audit_transition(paths)
-            detail = (
-                f"{marker['operation']} {marker.get('run_id') or ''}"
-            ).strip()
-            # A loadable in-flight marker is recoverable state, not damage:
-            # the next writable command reconciles it. Read-only audit
-            # reports it without failing the store.
-            transition_note = (
-                "audit transition is incomplete; the next writable command "
-                f"reconciles it: {detail}"
-            )
         except (BimriError, OSError, UnicodeError, ValueError, TypeError) as exc:
-            governance_issues.insert(
-                0, f"audit transition marker is invalid: {exc}"
-            )
+            marker_error = f"audit transition marker is invalid: {exc}"
+            governance_issues.insert(0, marker_error)
     errors, warnings = doctor_errors(
         paths,
         state,
         governance_issues=governance_issues,
         repair_generated_view=False,
     )
-    if transition_note:
-        warnings.insert(0, transition_note)
+    if marker is not None:
+        detail = (
+            f"{marker['operation']} {marker.get('run_id') or ''}"
+        ).strip()
+        has_applying_decision = any(
+            line.startswith("unfinished applying decision ")
+            for line in (*governance_issues, *warnings)
+        )
+        blocking = (
+            marker.get("kind") == "authority"
+            and marker.get("scope", {}).get("completion") is None
+            and marker.get("operation") != "save"
+            and not has_applying_decision
+            and (
+                marker.get("operation") == "resolve"
+                or authority_has_unsettled_records(paths)
+            )
+        )
+        if blocking:
+            blocker = (
+                "live authority transition marker still blocks writes "
+                f"({detail}); reconcile or recover before resuming."
+            )
+            governance_issues.insert(0, blocker)
+            if blocker not in errors:
+                errors.insert(0, blocker)
+        else:
+            # A loadable post-commit or non-blocking marker is recoverable state:
+            # the next writable command reconciles it. Read-only audit reports
+            # it without failing the store.
+            warnings.insert(
+                0,
+                "audit transition is incomplete; the next writable command "
+                f"reconciles it: {detail}",
+            )
     return state, errors, warnings, governance_issues
 
 
@@ -23138,6 +23770,7 @@ class _AuditCopyCapture:
         self.log_length = {}
         self.archive_length = {}
         self.inventory = {}
+        self.done_inventory = {}
         self.directories = []
         self.marker_present = False
         self.blocked_present = False
@@ -23334,6 +23967,14 @@ def _audit_copy_small_tree(capture, directory):
                     f"audit copy refused redirected path {relative}."
                 )
             if stat.S_ISDIR(metadata.st_mode):
+                if (
+                    capture.links_used
+                    and relative == ".bimri/saves/done"
+                ):
+                    if relative not in capture.directories:
+                        os.mkdir(str(capture.copy_paths.root / relative))
+                        capture.directories.append(relative)
+                    continue
                 if relative not in capture.directories:
                     os.mkdir(str(capture.copy_paths.root / relative))
                     capture.directories.append(relative)
@@ -23459,6 +24100,42 @@ def _audit_copy_log_other(capture, entry, relative, metadata):
             os.mkdir(str(target))
 
 
+def _audit_copy_scan_linked_done(capture):
+    """Inventory .bimri/saves/done for Phase B hard-linking instead of copying bytes under lock."""
+    paths = capture.paths
+    directory = paths.saves_done
+    relative_root = ".bimri/saves/done"
+    inventory = {}
+    if relative_root not in capture.directories:
+        return inventory
+    with os.scandir(str(directory)) as entries:
+        children = sorted(entries, key=lambda item: item.name)
+    for entry in children:
+        child_path = Path(entry.path)
+        relative = f"{relative_root}/{entry.name}"
+        child = entry.stat(follow_symlinks=False)
+        if entry.is_symlink() or _metadata_is_redirected(child):
+            if stat.S_ISLNK(child.st_mode) or entry.is_symlink():
+                if _audit_copy_mirror_link(capture, child_path, relative, child):
+                    continue
+            elif stat.S_ISDIR(child.st_mode):
+                continue
+            raise AuditCopyRefused(
+                f"audit copy refused redirected path {relative}."
+            )
+        if stat.S_ISDIR(child.st_mode):
+            if relative not in capture.directories:
+                os.mkdir(str(capture.copy_paths.root / relative))
+                capture.directories.append(relative)
+            continue
+        if not stat.S_ISREG(child.st_mode):
+            continue
+        inventory[relative] = (child.st_size, child.st_mtime_ns)
+        capture.files += 1
+        capture.check()
+    return inventory
+
+
 def _audit_copy_scan_linked(capture_or_paths, name):
     """{relative path: (size, mtime_ns)} of one linked root.
 
@@ -23561,6 +24238,7 @@ def capture_audit_copy(paths, budget_ms=None):
             )
             for name in AUDIT_COPY_LINKED_ROOTS:
                 capture.inventory.update(_audit_copy_scan_linked(capture, name))
+            capture.done_inventory.update(_audit_copy_scan_linked_done(capture))
         else:
             # No hard links on this volume (FAT/exFAT or a store split across
             # volumes): one phase under the lock, everything byte-copied and
@@ -23712,20 +24390,21 @@ def complete_audit_copy(paths, copy_paths, pending):
         log_sha256 = {}
         archive_sha256 = {}
         if capture.links_used:
-            for relative in sorted(capture.inventory):
-                expected = capture.inventory[relative]
-                source = paths.root / relative
-                target = copy_paths.root / relative
-                try:
-                    linked = _audit_copy_link_regular(source, target)
-                except (FileNotFoundError, NotADirectoryError, PermissionError):
-                    # Gone, or (Windows) a name being replaced right now.
-                    raise capture.changed()
-                if linked is None:
-                    raise capture.changed()
-                if (linked.st_size, linked.st_mtime_ns) != tuple(expected):
-                    raise capture.changed()
-                capture.materialized += 1
+            for source_map in (capture.inventory, capture.done_inventory):
+                for relative in sorted(source_map):
+                    expected = source_map[relative]
+                    source = paths.root / relative
+                    target = copy_paths.root / relative
+                    try:
+                        linked = _audit_copy_link_regular(source, target)
+                    except (FileNotFoundError, NotADirectoryError, PermissionError):
+                        # Gone, or (Windows) a name being replaced right now.
+                        raise capture.changed()
+                    if linked is None:
+                        raise capture.changed()
+                    if (linked.st_size, linked.st_mtime_ns) != tuple(expected):
+                        raise capture.changed()
+                    capture.materialized += 1
             for name, lengths, digests in (
                 ("log", capture.log_length, log_sha256),
                 ("archive", capture.archive_length, archive_sha256),
@@ -23824,7 +24503,7 @@ def _audit_copy_receipt(capture, log_sha256, archive_sha256):
         "lock_held_ms": capture.lock_held_ms,
         "elapsed_ms": _ceil_ms(capture.elapsed_ms()),
         "files": (
-            capture.small_files + len(capture.inventory)
+            capture.small_files + len(capture.inventory) + len(capture.done_inventory)
             + len(capture.log_length) + len(capture.archive_length)
         ),
         "bytes": capture.bytes,
@@ -24117,13 +24796,41 @@ def audit_copy_confirmable_findings(governance_issues):
     return findings[:AUDIT_COPY_CONFIRM_LIMIT]
 
 
-def run_compact_save_tickets(paths):
-    """Ticket compaction (D2.7) on a PASSED doctor (section 05 L5).
+def doctor_compact_in_batches(paths):
+    """Compact between captures or after the verdict, outside the audit lock.
 
-    Runs under the doctor's lock after the verdict (copy path) or after
-    build_index (live path). Quiet when it succeeds; a compaction that
-    stops is a warning, never a failed audit: every ticket it did not
-    reach is still a valid JSON ticket and the next compaction resumes.
+    Only names cross lock boundaries. Each batch checks the live tickets
+    again and holds one lock from validation through receipt fsync and
+    unlink. Another writer can replace a ticket or start a transition
+    between batches. Never compact through that transition.
+    """
+    compacted = 0
+    try:
+        names = None
+        offset = 0
+        while names is None or offset < len(names):
+            if offset:
+                # Give waiting readers one full lock polling interval.
+                time.sleep(0.05)
+            with engine_lock(paths):
+                if load_audit_blocked_issues(paths) or os.path.lexists(paths.audit_transition):
+                    return compacted, ["save ticket compaction paused for recovery"]
+                if names is None:
+                    names = list_save_ticket_names(paths, "done")
+                batch = names[offset:offset + SAVE_COMPACTION_BATCH_SIZE]
+                compacted += compact_save_tickets(paths, names=batch)["compacted"]
+                offset += SAVE_COMPACTION_BATCH_SIZE
+    except (BimriError, OSError, UnicodeError, ValueError) as exc:
+        return compacted, [f"save ticket compaction stopped: {exc}"]
+    return compacted, []
+
+
+def run_compact_save_tickets(paths):
+    """Ticket compaction under a live doctor's lock after build_index.
+
+    Quiet when it succeeds; a compaction that stops is a warning, never a
+    failed audit: every ticket it did not reach is still a valid JSON
+    ticket and the next compaction resumes.
     """
     try:
         compact_save_tickets(paths)
@@ -24177,6 +24884,33 @@ def doctor_live_audit(paths, state, sync_error=None, extra_errors=()):
     if not errors:
         build_index(paths, state)
         warnings = list(warnings) + run_compact_save_tickets(paths)
+        if (
+            not any(line.startswith("unfinished applying decision ") for line in warnings)
+            and not load_audit_blocked_issues(paths)
+            and not (
+                paths.audit_transition.exists()
+                or paths.audit_transition.is_symlink()
+            )
+        ):
+            cleaned = clean_safe_temp_litter(paths)
+            if cleaned:
+                warnings = _filter_cleaned_temp_warnings(warnings, cleaned)
+                if _cleaned_hits_witness_root(cleaned):
+                    if not write_audit_witness(paths, state):
+                        errors.append(
+                            "authority recovery needed: checkpoint publication failed after temp cleanup"
+                        )
+    if (
+        not errors
+        and not any(line.startswith("unfinished applying decision ") for line in warnings)
+        and (
+            paths.audit_transition.exists()
+            or paths.audit_transition.is_symlink()
+        )
+    ):
+        errors.append(
+            "live authority transition marker still blocks writes; reconcile or recover before resuming."
+        )
     return errors, warnings
 
 
@@ -24201,6 +24935,17 @@ def doctor_copy_audit(paths, copy_paths, receipt, read_only=False):
             errors = [str(exc)]
             warnings = []
             issues = []
+        if not errors and state_copy is not None:
+            head_rev = revision_path(copy_paths, state_copy["head_revision"])
+            if head_rev.is_file() and not head_rev.is_symlink():
+                _, head_entries, head_errors = parse_hot(
+                    head_rev.read_text(encoding="utf-8")
+                )
+                if not head_errors:
+                    for entry in head_entries:
+                        pointer_error = pointer_validation_error(paths, entry)
+                        if pointer_error and pointer_error not in errors:
+                            errors.append(pointer_error)
         if not errors and not read_only:
             index_text, _count = build_index_text(copy_paths, state_copy)
     drift_witness, drift_delta = copy_audit_drift(copy_paths)
@@ -24215,7 +24960,8 @@ def doctor_copy_audit(paths, copy_paths, receipt, read_only=False):
 def cmd_doctor(paths, read_only=False, live=False, budget_ms=None):
     if read_only and live:
         raise BimriError("doctor --live cannot be combined with --read-only.")
-    budget_ms = validate_audit_copy_budget(budget_ms)
+    if budget_ms is not None:
+        budget_ms = validate_audit_copy_budget(budget_ms)
     if read_only:
         return doctor_read_only(paths, budget_ms)
     reap_checkpoint_copies(paths)
@@ -24306,7 +25052,7 @@ def doctor_writable(paths, live, budget_ms):
         return 1
 
 
-def doctor_writable_checked(paths, live, budget_ms):
+def doctor_writable_checked(paths, live, budget_ms, *, retry_notices=None):
     leftovers = []
     deferred = None
     copy_paths = pending = None
@@ -24321,6 +25067,8 @@ def doctor_writable_checked(paths, live, budget_ms):
         if take_live and paths.cold_load_deferred:
             state = complete_cold_load(paths, state)
         save_notices = doctor_finish_open_tickets(paths, state)
+        if retry_notices is not None:
+            save_notices = retry_notices + list(save_notices)
         wedge_error = doctor_wedged_save_error(paths)
         sync_error = None
         try:
@@ -24370,6 +25118,15 @@ def doctor_writable_checked(paths, live, budget_ms):
                 ] + list(warnings)
                 held_s = time.perf_counter() - lock_started
     if deferred is not None:
+        if budget_ms is None and deferred.reason == "budget" and retry_notices is None:
+            compacted, notices = doctor_compact_in_batches(paths)
+            if compacted:
+                # A writer may have changed the head during compaction.
+                # Re-enter through the checkpoint gate and retry only once.
+                return doctor_writable_checked(
+                    paths, live, budget_ms,
+                    retry_notices=list(save_notices) + notices + leftovers,
+                )
         print(
             f"BIMRI doctor: DEFERRED ({deferred.describe()}; "
             f"{newest_verdict_clause(paths)})"
@@ -24452,7 +25209,16 @@ def doctor_copy_positive(paths, receipt, warnings, index_text, copy_manifest,
                     )
                 )
             warnings.extend(copy_drift_warning_lines(drift_delta))
-        warnings.extend(run_compact_save_tickets(paths))
+        # A passing copy cannot certify the live inventory. Only remove
+        # abandoned scratch files while its state still matches, and leave
+        # the last audited witness intact.
+        if (unchanged and not load_audit_blocked_issues(paths)
+                and not os.path.lexists(paths.audit_transition)):
+            cleaned = clean_safe_temp_litter(paths)
+            if cleaned:
+                warnings = _filter_cleaned_temp_warnings(warnings, cleaned)
+    _, compact_notices = doctor_compact_in_batches(paths)
+    warnings.extend(compact_notices)
     _print_lines(
         f"BIMRI doctor: PASSED as of V{receipt['head_revision']:06d} epoch "
         f"{receipt['audit_epoch']} (copy captured in "
@@ -25960,6 +26726,9 @@ def code_update_receipt_identity(manifest):
         (V5_2_1_ENGINE_VERSION, V5_2_0_STATE_FORMAT_VERSION),
         (V5_2_1_ENGINE_VERSION, PRIOR_STATE_FORMAT_VERSION),
         (V5_2_1_ENGINE_VERSION, STATE_FORMAT_VERSION),
+        (V5_2_2_ENGINE_VERSION, V5_2_0_STATE_FORMAT_VERSION),
+        (V5_2_2_ENGINE_VERSION, PRIOR_STATE_FORMAT_VERSION),
+        (V5_2_2_ENGINE_VERSION, STATE_FORMAT_VERSION),
         (ENGINE_VERSION, V5_2_0_STATE_FORMAT_VERSION),
         (ENGINE_VERSION, PRIOR_STATE_FORMAT_VERSION),
         (ENGINE_VERSION, STATE_FORMAT_VERSION),
@@ -26207,8 +26976,12 @@ def check_rollback_adapters(paths, policy, backup_dir, manifest):
             continue
         if planned is not None and current == planned[name]:
             continue
-        if (planned is None and current
-                and manifest["engine_release"] not in {V5_2_1_ENGINE_VERSION, ENGINE_VERSION}):
+        if (
+            planned is None
+            and current
+            and manifest["engine_release"]
+            not in {V5_2_1_ENGINE_VERSION, V5_2_2_ENGINE_VERSION, ENGINE_VERSION}
+        ):
             # Receipts older than 5.2.1 lack post-install hashes. Keep the exact observed
             # file outside the project instructions before replaying rollback.
             retained = backup_dir / "observed-adapters" / current / name
@@ -27257,6 +28030,9 @@ def build_parser():
     resolve = sub.add_parser("resolve")
     resolve.add_argument("conflict_id")
     resolve.add_argument("--choose", required=True)
+    resolve.add_argument(
+        "--observed", help="Subject token from review or get --json for --choose current."
+    )
     resolve.add_argument("--human-approved", action="store_true")
 
     quarantine = sub.add_parser("quarantine-authority")
@@ -27297,6 +28073,11 @@ def build_parser():
 
     search = sub.add_parser("search")
     search.add_argument("--query", required=True)
+    search.add_argument(
+        "--current",
+        action="store_true",
+        help="match words and saved tags in current accepted subjects only",
+    )
     search.add_argument("--audit", action="store_true")
     search.add_argument("--limit", type=int, default=20)
     search.add_argument("--json", action="store_true")
@@ -27306,8 +28087,12 @@ def build_parser():
     cold.add_argument("--prefix")
     cold.add_argument("--json", action="store_true")
 
+    held = sub.add_parser("held")
+    held.add_argument("--json", action="store_true")
+
     status = sub.add_parser("status")
     status.add_argument("--runs", action="store_true")
+    status.add_argument("--held", action="store_true")
     doctor = sub.add_parser("doctor")
     doctor_mode = doctor.add_mutually_exclusive_group()
     doctor_mode.add_argument("--read-only", action="store_true")
@@ -27454,6 +28239,7 @@ def main(argv=None):
                 args.conflict_id,
                 args.choose,
                 human_approved=args.human_approved,
+                observed=args.observed,
             )
         elif command == "quarantine-authority":
             cmd_quarantine_authority(
@@ -27505,7 +28291,8 @@ def main(argv=None):
             return cmd_recall(
                 paths,
                 query=args.query,
-                history=True,
+                history=not args.current,
+                current=args.current,
                 limit=args.limit,
                 output="json" if args.json else "tsv",
                 audit=args.audit,
@@ -27517,8 +28304,17 @@ def main(argv=None):
                 prefix=args.prefix,
                 output="json" if args.json else "tsv",
             )
+        elif command == "held":
+            return cmd_held(
+                paths,
+                output="json" if args.json else "tsv",
+            )
         elif command == "status":
-            return cmd_status(paths, runs=getattr(args, "runs", False))
+            return cmd_status(
+                paths,
+                runs=getattr(args, "runs", False),
+                held=getattr(args, "held", False),
+            )
         elif command == "doctor":
             return cmd_doctor(
                 paths,
@@ -27688,5 +28484,5 @@ if __name__ == "__main__":
             setattr(sys, name, PipeTolerantConsole(stream))
     exit_code = main()
     if not flush_console_streams():
-        exit_code = exit_code or 2
+        exit_code = 2
     sys.exit(exit_code)

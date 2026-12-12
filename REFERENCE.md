@@ -15,7 +15,7 @@ problems go to [GitHub Issues](https://github.com/EvolutionUnleashed/bimri/issue
 | Migrate an older BIMRI store | [`MIGRATION.md`](MIGRATION.md) |
 | Review releases and architecture changes | [`CHANGELOG.md`](CHANGELOG.md) |
 
-The 5.2.2 engine uses authority format v5.1.0. Its writable state is v5.2.1 and the readable
+The 5.2.3 engine uses authority format v5.1.0. Its writable state is v5.2.1 and the readable
 hot-memory grammar remains v5.0.2.
 
 ## Supported AI Agent Runtimes
@@ -172,11 +172,17 @@ Global Instructions while v5 is active.
 
 ## Quick Start: Store and Retrieve Project Memory
 
-For an ordinary handoff, use `recall --query "What is the cancellation deadline?" --current --json`.
-This mode matches content words against current subject keys, text and saved tags.
-Tags can record the owner's terminology. A missing term produces zero matches.
-Use exact-key `--history` for superseded decisions. Repeating a query leaves its
-result and the source's authority unchanged while the store stays the same.
+For an ordinary handoff, use `search --query "What is the cancellation deadline?" --current --json`
+or `recall --query "..." --current --json`.
+This mode matches Unicode content words (normalizing contractions and possessives)
+against current subject keys, text and saved tags, and returns `token` on both
+`HOT` and `COLD` matches.
+Tags can record the owner's terminology, and `--tags ""` clears tags on save or
+propose. A missing term produces zero matches.
+Use exact-key `--history` for superseded decisions (newest first), `held` /
+`status --held` for unsettled held candidates, and `propose --operation close`
+(even on Tier 3 patterns) when a claim or pattern should be retired. Repeating a
+query leaves its result and the source's authority unchanged while the store stays the same.
 
 To review permanent memory, run `maintain --review-core`. Add one or more
 `--compare POLICY.md` options for project-relative Markdown files. The preview
@@ -297,7 +303,7 @@ ids and refers to `status` for the full list. After the owner explicitly
 confirms that a run should close, an agent can recover it with:
 
 ```text
-<verified-python> bimri-engine.py recover-run --run R000042 \
+<verified-python> bimri-engine.py recover-run --run R000042 --human-approved \
   --summary "Owner confirmed this orphaned run should close."
 ```
 
@@ -312,7 +318,7 @@ validates the selected subject's archive month. Use the `--history` option
 with exact recall for prior generations and held candidates.
 
 The reference engine binds its compact checkpoint, `.bimri/audit-witness.json`,
-to the engine release, authority policy (`5.2.2-authority-1`), accepted head and
+to the engine release, authority policy (`5.2.3-authority-1`), accepted head and
 current state. Detailed inventory evidence lives in `.bimri/audit-manifest.json`.
 The checkpoint represents the last full audit plus subsequent verified engine
 writes. A warm save checks the accepted head and the records its decision
@@ -479,11 +485,22 @@ After the owner explicitly chooses an option, the agent records it:
 ```
 
 The valid choice is a listed proposal ID, `current`, or `dismiss`. A chosen
-proposal that sets a Tier 1 or Tier 2 claim is recorded as human-confirmed,
+proposal that sets a Tier 1 or Tier 2 claim is recorded as human-confirmed (and
+creates any linked settlements when carrying `--settles`),
 while its `source` continues to record its original provenance. Both the
 question and the resolution remain in `.bimri/`. `--human-approved` means the
 agent asserts that the owner explicitly chose that option; it cannot prove who
-ran the command.
+ran the command. `dismiss` closes the question even if the subject changed.
+To keep the reviewed value, use the token printed beside it in `review`.
+
+```text
+<verified-python> bimri-engine.py resolve C000003 \
+  --choose current --observed <token> --human-approved
+```
+
+If that value changes, show the owner the new value before asking again.
+An unrelated update does not require another review. Choosing an outdated
+proposal still stops before it can overwrite a newer value.
 
 `sync` and `close` distinguish applied changes, exact no-ops, newly created
 concurrent conflicts, and agent-action failures. Reprocessing an existing
@@ -530,6 +547,8 @@ Runtime files:
 | `.bimri/decisions/` | Deterministic outcome of each proposal. |
 | `.bimri/conflicts/` | Open and historical questions for the human. |
 | `.bimri/resolutions/` | Durable human choices. |
+| `.bimri/settlements/` | Durable settlements for accepted or dismissed held candidates. |
+| `.bimri/saves/` | Durable save request tickets (`open/`, `done/`, and monthly `receipts/`). |
 | `.bimri/index.tsv` | Derived, non-authoritative export rebuilt by `index`, `maintain`, `doctor`, install and migrate; `recall`, `get` and `search` do not read it. |
 | `.bimri/audit-witness.json` | Compact, rebuildable checkpoint for the last successful full integrity audit. |
 | `.bimri/audit-manifest.json` | Detailed, rebuildable path-and-hash evidence behind that checkpoint. |
@@ -611,8 +630,9 @@ After the owner reviews the damaged record, preserve it with:
   --kind conflict --id C000003 --human-approved
 ```
 
-`--kind` accepts `proposal`, `decision`, `conflict`, or `resolution` with the
-matching record ID. Quarantine refuses a valid regular record, stores damaged
+`--kind` accepts `proposal`, `decision`, `conflict`, `resolution`, or
+`settlement` with the matching record ID. Quarantine refuses a valid regular
+record, stores damaged
 file bytes under a content-addressed path in `.bimri/recovery/`, and replaces
 the original path with a validated blocking stub. An unsafe symbolic-link
 record is replaced without following its target; the preserved evidence records
@@ -671,9 +691,12 @@ bimri.md
 ```
 
 If the project deliberately versions other `.bimri/` content, ignore the two
-host-bound adapter records explicitly:
+host-bound adapter records explicitly, plus transient update-backup and
+private audit-copy directories outside `.bimri/`:
 
 ```gitignore
 .bimri/runtime.local.json
 .bimri/hooks.claude.local.json
+.bimri-update-backups/
+.bimri-*-copy-*/
 ```
