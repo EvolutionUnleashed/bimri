@@ -26,6 +26,12 @@ import uuid
 from pathlib import Path
 
 
+if __package__:
+    from .release_history import release_bytes
+else:
+    from release_history import release_bytes
+
+
 REPOSITORY = Path(__file__).resolve().parents[1]
 ENGINE = REPOSITORY / "bimri-engine.py"
 # Main at 2c936ec is the 5.1.2 comparison engine the 5.2 suites use. The 5.2.1
@@ -59,19 +65,11 @@ def release_engine(version):
     """Materialise one earlier release with ``git archive`` and return its engine."""
     if version not in _RELEASE_ENGINES:
         commit = RELEASES[version]
-        archived = subprocess.run(
-            ["git", "-c", f"safe.directory={REPOSITORY.as_posix()}",
-             "archive", "--format=tar", commit],
-            cwd=str(REPOSITORY), capture_output=True, timeout=60,
-        )
-        if archived.returncode != 0:
-            raise AssertionError(
-                f"the checkout must contain release commit {commit}: {archived.stderr!r}"
-            )
+        archived = release_bytes(commit)
         destination = Path(_RELEASE_TEMP.name) / ("release-" + version)
         destination.mkdir()
         package_root = destination.resolve()
-        with tarfile.open(fileobj=io.BytesIO(archived.stdout), mode="r:") as archive:
+        with tarfile.open(fileobj=io.BytesIO(archived), mode="r:") as archive:
             for member in archive.getmembers():
                 target = (destination / member.name).resolve()
                 if target != package_root and package_root not in target.parents:
@@ -194,7 +192,7 @@ class ProcessHelpers:
         return json.loads((Path(root) / ".bimri" / "state.json").read_text("utf-8"))
 
     def assert_updated(self, result, source_state):
-        self.assertIn("BIMRI 5.2.2 installed.", result.stdout)
+        self.assertIn("BIMRI 5.2.3 installed.", result.stdout)
         self.assertIn(f"Existing authority store v{source_state} verified.", result.stdout)
         self.assertIn("Memory preservation: PASSED", result.stdout)
         self.assertIn("Read-only doctor passed.", result.stdout)
@@ -306,14 +304,14 @@ class CompletedReceiptTargetTest(ProcessHelpers, unittest.TestCase):
             "authority": "human-asserted", "summary": "Owner closed the run.",
             "revision": 1,
         }
-        for release in ("5.1.0", "5.1.1", "5.1.2", "5.2.0", "5.2.1", "5.2.2"):
+        for release in ("5.1.0", "5.1.1", "5.1.2", "5.2.0", "5.2.1", "5.2.2", "5.2.3"):
             with self.subTest(release=release):
                 self.engine.validate_decision(
                     dict(decision, engine_release=release), "R000001-Q001"
                 )
         with self.assertRaises(self.engine.BimriError):
             self.engine.validate_decision(
-                dict(decision, engine_release="5.2.3"), "R000001-Q001"
+                dict(decision, engine_release="5.2.4"), "R000001-Q001"
             )
 
 
@@ -348,20 +346,20 @@ class EdgeSpaceUpdateTest(ProcessHelpers, unittest.TestCase):
         self.assertEqual(refused.stderr.strip(), TARGET_ERROR)
         self.assertEqual(folder_bytes(root), untouched)
 
-        # 5.2.2 accepts it and carries memory across whole.
+        # 5.2.3 accepts it and carries memory across whole.
         memory = self.protected(root)
         hot = (root / "bimri.md").read_bytes()
         self.assert_updated(self.install(root, "--quiescent"), "5.1.0")
         self.assertEqual(self.protected(root), memory)
         self.assertEqual((root / "bimri.md").read_bytes(), hot)
         self.assertEqual(receipt_path.read_bytes(), receipt_bytes)
-        self.assertIn(b'ENGINE_VERSION = "5.2.2"', (root / "bimri-engine.py").read_bytes())
+        self.assertIn(b'ENGINE_VERSION = "5.2.3"', (root / "bimri-engine.py").read_bytes())
         (new_path,) = set(receipt_paths(root)) - {receipt_path}
         new_receipt = json.loads(new_path.read_text("utf-8"))
         self.assertEqual(
             (new_receipt["engine_release"], new_receipt["memory_format"],
              new_receipt["status"], new_receipt["target"]),
-            ("5.2.2", "5.1.0", "installed", str(root.resolve())),
+            ("5.2.3", "5.1.0", "installed", str(root.resolve())),
         )
         self.assert_doctor_passes(root)
         self.assertEqual(self.accepted(root, keys), before_values)
@@ -405,7 +403,7 @@ class EdgeSpaceUpdateTest(ProcessHelpers, unittest.TestCase):
         self.assertEqual(self.protected(root), memory)
         self.assertCountEqual(
             [(r["engine_release"], r["memory_format"]) for r in receipts(root)],
-            [("5.2.1", "5.2.1"), ("5.2.2", "5.2.1")],
+            [("5.2.1", "5.2.1"), ("5.2.3", "5.2.1")],
         )
         self.assert_doctor_passes(root)
         self.assertEqual(self.accepted(root, keys), values)
@@ -417,11 +415,11 @@ class EdgeSpaceUpdateTest(ProcessHelpers, unittest.TestCase):
         root = self.workspace / "agent"
         root.mkdir()
         fresh = self.install(root)
-        self.assertIn("BIMRI 5.2.2 installed.", fresh.stdout)
+        self.assertIn("BIMRI 5.2.3 installed.", fresh.stdout)
         self.assertIn("Doctor passed.", fresh.stdout)
         self.assertRegex(
             self.cli(root, "status").stdout,
-            r"(?m)^BIMRI engine v5\.2\.2 \| memory format v5\.1\.0 \| state v5\.2\.1 \| ",
+            r"(?m)^BIMRI engine v5\.2\.3 \| memory format v5\.1\.0 \| state v5\.2\.1 \| ",
         )
         for index, (key, text) in enumerate(SUBJECTS):
             self.save(root, key, text, f"seed-{index}")
@@ -435,7 +433,7 @@ class EdgeSpaceUpdateTest(ProcessHelpers, unittest.TestCase):
                 self.assertEqual(
                     [(r["engine_release"], r["memory_format"], r["status"])
                      for r in receipts(root)],
-                    [("5.2.2", "5.2.1", "installed")] * attempt,
+                    [("5.2.3", "5.2.1", "installed")] * attempt,
                 )
         self.assert_doctor_passes(root)
         self.assertEqual(self.accepted(root, keys), values)
@@ -472,7 +470,7 @@ class EdgeSpaceUpdateTest(ProcessHelpers, unittest.TestCase):
         self.assert_updated(self.install(root, "--quiescent"), "5.2.1")
         self.assertEqual(self.protected(root), memory)
         (new_path,) = set(receipt_paths(root)) - set(historical_paths)
-        self.assertEqual(json.loads(new_path.read_text("utf-8"))["engine_release"], "5.2.2")
+        self.assertEqual(json.loads(new_path.read_text("utf-8"))["engine_release"], "5.2.3")
         self.assert_doctor_passes(root)
         self.assertEqual(self.accepted(root, keys), values)
 

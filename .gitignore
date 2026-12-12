@@ -4,3 +4,5 @@ __pycache__/
 # This repository's own local BIMRI runtime.
 .bimri/
 bimri.md
+.bimri-update-backups/
+.bimri-*-copy-*/

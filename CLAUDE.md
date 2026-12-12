@@ -3,7 +3,7 @@
 
 ## Claude Code
 
-Use BIMRI engine v5.2.2, authority format v5.1.0 and state format v5.2.1. The
+Use BIMRI engine v5.2.3, authority format v5.1.0 and state format v5.2.1. The
 readable hot-memory grammar remains v5.0.2.
 `BIMRI-PROTOCOL.md` is the normative memory protocol.
 
