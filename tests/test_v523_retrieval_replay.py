@@ -56,17 +56,6 @@ class RetrievalReplayTest(unittest.TestCase):
         check("US refunds Boston", ["policy.terms"], "--audit")
 
     def test_capitalized_questions_preserve_word_and_region_constraints(self):
-        self.store.save("price", "pricing.studio", "The Studio price is USD 345 per year.",
-                        new_subject=True, check=True)
-        self.store.save("card", "policy.refunds", "Refunds are paid to the card in five days.",
-                        new_subject=True, check=True)
-        self.store.save("italy", "policy.italy", "Refunds take six days.",
-                        extra=["--tags", "it"], new_subject=True, check=True)
-        self.store.save("india", "policy.india", "IN REFUNDS TAKE TWO DAYS.",
-                        new_subject=True, check=True)
-        self.store.save("stock", "product.stock", "What is this stock number?",
-                        new_subject=True, check=True)
-
         def check(command, query, expected, *options):
             with self.subTest(command=command, query=query, options=options):
                 result = self.store.cli(command, "--query", query, "--json",
@@ -74,6 +63,22 @@ class RetrievalReplayTest(unittest.TestCase):
                 self.assertEqual(result.returncode, 0 if expected else 1, result.stderr)
                 self.assertEqual([m["key"] for m in json.loads(result.stdout)["matches"]],
                                  expected)
+
+        self.store.save("price", "pricing.studio", "The Studio price is USD 345 per year.",
+                        new_subject=True, check=True)
+        self.store.save("card", "policy.refunds", "Refunds are paid to the card in five days. It takes time.",
+                        new_subject=True, check=True)
+        # There is no matching regional rule yet. A preposition or pronoun
+        # in the general rule must never substitute for the requested code.
+        for query in ("IN REFUNDS", "REFUNDS (IT)", "REFUNDS IN IT", "IT REFUNDS TO THE CARD"):
+            for mode in ((), ("--current",)):
+                check("search", query, [], *mode)
+        self.store.save("italy", "policy.italy", "Refunds take six days in Milano.",
+                        extra=["--tags", "it"], new_subject=True, check=True)
+        self.store.save("india", "policy.india", "IN REFUNDS TAKE TWO DAYS.",
+                        new_subject=True, check=True)
+        self.store.save("stock", "product.stock", "What is this stock number?",
+                        new_subject=True, check=True)
 
         for audit in ((), ("--audit",)):
             check("recall", "WHAT IS THE PRICE", ["pricing.studio"], "--current", *audit)
@@ -83,12 +88,23 @@ class RetrievalReplayTest(unittest.TestCase):
         # Literal search still requires all the words, including "what".
         check("search", "WHAT IS THE PRICE", [])
         check("recall", "IS IT IN STOCK?", ["product.stock"], "--current")
+        check("recall", "IS IT USD 345", ["pricing.studio"], "--current")
+        check("recall", "IS STUDIO PRICE USD 345", ["pricing.studio"], "--current")
+        check("recall", "IN FIVE DAYS REFUNDS ARE PAID TO THE CARD", ["policy.refunds"], "--current")
+        check("recall", "DO WE PRICE THE STUDIO", ["pricing.studio"], "--current")
         check("search", "WHAT IS THIS", ["product.stock"], "--current")
         check("search", "What are the IN refunds?", ["policy.india"], "--current")
+        check("recall", "WHAT ARE THE IN REFUNDS?", ["policy.india"], "--current", "--limit", "1")
+        check("search", "WHAT ARE THE IT REFUNDS?", ["policy.italy"], "--current", "--audit")
+        check("recall", "WHAT ARE REFUNDS ( IN )?", ["policy.india"], "--current")
+        check("recall", "REFUNDS (IN) (IT)", [], "--current")
         for mode in ((), ("--current",)):
             check("search", "IN", ["policy.india"], *mode)
             check("search", "IN REFUNDS", ["policy.india"], *mode)
             check("search", "IT REFUNDS", ["policy.italy"], *mode)
+            check("search", "REFUNDS (IT)", ["policy.italy"], *mode)
+            check("search", "REFUNDS (IN)", ["policy.india"], *mode)
+            check("search", "REFUNDS IN IT", ["policy.italy"], *mode)
             check("search", "US REFUNDS", [], *mode)
 
     def compact(self, root, count):

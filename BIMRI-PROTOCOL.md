@@ -986,10 +986,14 @@ contraction/possessive normalization, and `--current` scoping to hot and
 cold-current subjects while emitting observation tokens on both `HOT` and
 `COLD` matches in `--json` mode. Two-letter queries such as `US` match whole
 words. In mixed-case queries, an uppercase code such as `IN` remains a
-constraint even when the lowercase word is a question filler. In an all-caps
-query, such a code must stand alone or come first immediately before a content
-word, as in `IN REFUNDS`. This keeps `IS` in `WHAT IS THE PRICE` from becoming
-a required code. Current generations rank ahead of replaced and closed history.
+constraint even when the lowercase word is a question filler. An all-caps
+query such as `WHAT IS THE PRICE` treats ordinary question words as fillers
+for current lookup. Short labels such as `IN REFUNDS`, `REFUNDS IT` and
+`REFUNDS IN IT` still require the code. All-caps sentences can be ambiguous,
+especially with several codes. Use mixed case (`IN refunds`) or enclose each
+code in parentheses (`REFUNDS (IN)`) to require it explicitly. Literal search
+still requires every query word. Current generations rank ahead of replaced
+and closed history.
 
 Retrieval is read-only and MUST NOT silently rehydrate or touch a subject.
 Repeating the same query MUST NOT game residency. A derived audit checkpoint

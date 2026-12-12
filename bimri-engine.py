@@ -21867,11 +21867,26 @@ def _uppercase_codes(text):
 def _query_code_terms(text, tokens):
     """Identify codes that would otherwise be treated as filler words."""
     codes = _uppercase_codes(text) & QUERY_FILLER
-    if text.isupper() and len(tokens) > 1:
-        # Capitalisation alone says nothing in "WHAT IS THE PRICE".
-        # Keep the explicit code prefix in lookups like "IN REFUNDS".
-        return codes & {tokens[0]} if tokens[1] not in QUERY_FILLER else set()
-    return codes
+    if not codes or not text.isupper() or len(tokens) < 2:
+        return codes
+    # In capitals, case alone cannot distinguish IS from a code. Preserve
+    # labelled terms, and codes at either end of a keyword lookup.
+    labels = set(re.findall(r"[\[(]\s*([^\W_]{2})\s*[\])]", text.casefold()))
+    # Keep a leading code even in IT REFUNDS TO THE CARD. In full clauses
+    # such as IS SHIPPING FREE or IN FIVE DAYS REFUNDS ARE PAID it is prose.
+    verbs = {"am", "do", "is", "are", "was", "were"}
+    if tokens[1] not in QUERY_FILLER and (
+            len(tokens) == 2 or not verbs.intersection(tokens)):
+        labels.add(tokens[0])
+    if not QUERY_FILLER.intersection(tokens[:-1]):
+        labels.add(tokens[-1])
+    # In a sentence look for a named subject (THE IN REFUNDS) or the
+    # object of a preposition (REFUNDS IN IT), not the preposition itself.
+    for i, word in enumerate(tokens[1:], 1):
+        if tokens[i - 1] in {"a", "an", "the", "for", "from", "in"} and (
+                i == len(tokens) - 1 or tokens[i + 1] not in QUERY_FILLER):
+            labels.add(word)
+    return codes & labels
 
 
 def _current_detail_words(text):
