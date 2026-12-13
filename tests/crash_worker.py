@@ -912,6 +912,16 @@ def main():
             return result
 
         engine.atomic_write_json = crash_after_selected_resolved_record
+    elif mode == "resolution_crash_after_first_settlement":
+        original = engine.exclusive_write_text
+
+        def crash_after_settlement(path, *args, **kwargs):
+            result = original(path, *args, **kwargs)
+            if Path(path).parent == root / ".bimri" / "settlements":
+                os._exit(132)
+            return result
+
+        engine.exclusive_write_text = crash_after_settlement
     elif mode == "resolution_crash_after_applying_record":
         original = engine.atomic_write_json
         resolution_dir = root / ".bimri" / "resolutions"

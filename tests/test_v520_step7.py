@@ -41,6 +41,12 @@ import uuid
 from pathlib import Path
 
 
+if __package__:
+    from .release_history import release_bytes
+else:
+    from release_history import release_bytes
+
+
 REPOSITORY = Path(__file__).resolve().parents[1]
 ENGINE = REPOSITORY / "bimri-engine.py"
 CRASH_WORKER = REPOSITORY / "tests" / "crash_worker.py"
@@ -55,7 +61,7 @@ PROPOSAL_RE = re.compile(r"\bR\d{6}-Q\d{3}\b")
 
 # D5.1 / section 05 1.3 line grammar.
 HEADER_RE = re.compile(
-    r"^BIMRI engine v5\.2\.2 \| memory format v5\.1\.0 \| "
+    r"^BIMRI engine v5\.2\.3 \| memory format v5\.1\.0 \| "
     r"state v(\d+\.\d+\.\d+) \| revision V(\d{6}) \| runs (\d+) \| "
     r"active (\d+)$"
 )
@@ -507,20 +513,12 @@ class V520Step7StatusTest(unittest.TestCase):
     def prior_engine(self):
         cls = type(self)
         if cls._prior_release is None:
-            archived = subprocess.run(
-                ["git", "-c", f"safe.directory={REPOSITORY.as_posix()}",
-                 "archive", "--format=tar", PRIOR_RELEASE_COMMIT],
-                cwd=str(REPOSITORY), capture_output=True, timeout=60,
-            )
-            if archived.returncode != 0:
-                self.skipTest(
-                    f"release commit {PRIOR_RELEASE_COMMIT} unavailable"
-                )
+            archived = release_bytes(PRIOR_RELEASE_COMMIT)
             destination = cls.class_workspace / "release-5.1.2"
             destination.mkdir()
             package_root = destination.resolve()
             with tarfile.open(
-                fileobj=io.BytesIO(archived.stdout), mode="r:"
+                fileobj=io.BytesIO(archived), mode="r:"
             ) as archive:
                 for member in archive.getmembers():
                     target = (destination / member.name).resolve()

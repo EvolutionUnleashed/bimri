@@ -1003,7 +1003,7 @@ class SaveRecordTest(V520Step2Base):
         self.assertEqual(set(ticket["intent"]), INTENT_FIELDS)
         self.assertEqual(set(ticket["result"]), RESULT_FIELDS)
         self.assertEqual(ticket["ticket_schema"], 1)
-        self.assertEqual(ticket["engine_release"], "5.2.2")
+        self.assertEqual(ticket["engine_release"], "5.2.3")
         self.assertEqual(ticket["status"], "finished")
         self.assertEqual(ticket["request_id"], rid)
         self.assertEqual(ticket["intent"]["observed"], observed)
@@ -1027,7 +1027,8 @@ class SaveRecordTest(V520Step2Base):
         self.assertIsNotNone(ticket["finished_at"])
 
     # Spine D2.1 / Decisions 1: actor is a top-level field outside intent;
-    # omitted flags are null, tags and settles [] and new_subject false.
+    # omitted flags (including omitted tags) are null, settles [] and new_subject false;
+    # explicit --tags "" records the empty string.
     def test_intent_records_the_callers_words_only(self):
         rid = "test-intent-words-1"
         observed = self.key_token(SEED_KEY)
@@ -1041,9 +1042,8 @@ class SaveRecordTest(V520Step2Base):
         self.assertNotIn("actor", ticket["intent"])
         intent = ticket["intent"]
         self.assertFalse(intent["new_subject"])
-        self.assertEqual(intent["tags"], [])
         self.assertEqual(intent["settles"], [])
-        for name in ("tier", "target", "kind", "importance", "status",
+        for name in ("tier", "target", "kind", "importance", "status", "tags",
                      "rationale", "confidence", "observations", "evidence",
                      "falsifier"):
             self.assertIsNone(intent[name], name)

@@ -32,6 +32,12 @@ import unittest
 from pathlib import Path
 
 
+if __package__:
+    from .release_history import release_bytes
+else:
+    from release_history import release_bytes
+
+
 REPOSITORY = Path(__file__).resolve().parents[1]
 ENGINE = REPOSITORY / "bimri-engine.py"
 PRIOR_RELEASE_COMMIT = "69757b3"
@@ -240,17 +246,7 @@ class V520Step10Test(unittest.TestCase):
     def prior_engine(self):
         cls = type(self)
         if cls._prior_release is None:
-            archived = subprocess.run(
-                ["git", "-c", "safe.directory=" + REPOSITORY.as_posix(),
-                 "archive", "--format=tar", PRIOR_RELEASE_COMMIT],
-                cwd=str(REPOSITORY), capture_output=True, timeout=60,
-            )
-            self.assertEqual(
-                archived.returncode, 0,
-                "the checkout must contain release commit {}: {!r}".format(
-                    PRIOR_RELEASE_COMMIT, archived.stderr
-                ),
-            )
+            archived = release_bytes(PRIOR_RELEASE_COMMIT)
             cls._class_temp = tempfile.TemporaryDirectory(
                 prefix="bimri-v520-s10-prior-"
             )
@@ -258,7 +254,7 @@ class V520Step10Test(unittest.TestCase):
             destination.mkdir()
             package_root = destination.resolve()
             with tarfile.open(
-                fileobj=io.BytesIO(archived.stdout), mode="r:"
+                fileobj=io.BytesIO(archived), mode="r:"
             ) as archive:
                 for member in archive.getmembers():
                     target = (destination / member.name).resolve()

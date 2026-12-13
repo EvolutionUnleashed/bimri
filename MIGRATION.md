@@ -1,6 +1,6 @@
 # BIMRI Migration
 
-## Upgrading from 5.1.x, 5.2.0 or 5.2.1 to 5.2.2
+## Upgrading from 5.1.x, 5.2.0, 5.2.1 or 5.2.2 to 5.2.3
 
 Stop old writers and take a complete external snapshot of the project memory
 and installed engine. Run the candidate installer with `--quiescent` from
@@ -8,19 +8,19 @@ outside the target. Both the first install and a repeated install must
 preserve the hot file, accepted revision and protected store bytes.
 
 An ordinary read, explicit legacy start, journal or lifecycle-only close
-retains the previous state format. The first authority write changes the state
-format to 5.2.1. That includes a new save ticket (including an unchanged or stale answer), legacy proposal, sync, authority
+retains the previous state format. The first authority write keeps or changes the
+state format to 5.2.1. That includes a new save ticket (including an unchanged or stale answer), legacy proposal, sync, authority
 close, resolution, owner cleanup, or moving a pattern to cold storage. The
 5.1.2 and 5.2.0 engines then report `unsupported BIMRI state version: 5.2.1`. Restore
 the entire pre-update snapshot to return to the older engine.
 
-A 5.2.1 store keeps state format 5.2.1, so the 5.2.1 engine does not refuse it
-at the state version after 5.2.2 has saved. It rejects the save tickets and
-proposal receipts that 5.2.2 stamps with its own release. Its exact reads and
-doctor report `authority recovery is required`, and its doctor asks for 5.2.2
+A 5.2.1 or 5.2.2 store keeps state format 5.2.1, so those engines do not refuse
+it at the state version after 5.2.3 has saved. They reject the save tickets and
+proposal receipts that 5.2.3 stamps with its own release. Their exact reads and
+doctor report `authority recovery is required`, and their doctor asks for 5.2.3
 save tickets to be moved aside. Those records are not damaged: do not
 quarantine them or move them. Restore the entire pre-update snapshot to
-return to 5.2.1.
+return to 5.2.1 or 5.2.2.
 
 Check both instruction files before cutover. An unpaired marker or extra
 protocol heading stops the installer. Keep owner text outside the managed

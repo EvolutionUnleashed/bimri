@@ -1,4 +1,4 @@
-## BIMRI Engine v5.2.2 | Authority Format v5.1.0 | State Format v5.2.1 | Hot Grammar v5.0.2
+## BIMRI Engine v5.2.3 | Authority Format v5.1.0 | State Format v5.2.1 | Hot Grammar v5.0.2
 
 This project uses BIMRI portable memory. `bimri.md` is the small, readable
 current state. Full evidence and history live under `.bimri/`.
@@ -71,7 +71,8 @@ says what happened:
   progress). Tell the owner in plain words when it matters; never resubmit the
   same claim to force it.
 - `stale`: the subject changed after you read it. Read it again with
-  `get --key <key> --json`, decide whether your change still applies, and if
+  `get --key <key> --json`, inspect what changed, and do not blindly overwrite
+  an unexpected peer decision; decide whether your change still applies, and if
   so save again with that record's token and a NEW request id. Never rewrite
   your text to match, never re-send the old token.
 - `conflict`: two durable writers overlapped; the owner chooses through
@@ -85,6 +86,7 @@ never forgotten. To see what has cooled in an area, list it by key prefix
 
 ```text
 <verified-python> bimri-engine.py search --query "checkout retries"
+<verified-python> bimri-engine.py search --query "checkout retries" --current
 <verified-python> bimri-engine.py cold --prefix checkout.
 ```
 
@@ -108,12 +110,28 @@ adopts a held change, save that exact owner statement as
 the held candidate is settled; an owner who rejects one dismisses it with
 `dismiss-held <id> --summary "..." --human-approved`.
 
+Keep provenance separate: save your own suggestion as `agent/working`, and use
+`user/confirmed` only for a rule the owner directly gave:
+
+```text
+<verified-python> bimri-engine.py save --request retry-tip --observed <token> \
+  --tier 2 --new-subject --key checkout.retry-cap --text "Prefer 3 retries." \
+  --rationale "Observed under load." --source agent --trust working
+<verified-python> bimri-engine.py save --request retry-rule --observed <token> \
+  --tier 1 --new-subject --key checkout.retry-policy --text "Cap retries at 2." \
+  --rationale "Owner ruled in review." --source user --trust confirmed
+```
+
 After the owner chooses a conflict option, record exactly that option:
 
 ```text
 <verified-python> bimri-engine.py resolve <conflict> --choose <option> \
   --human-approved
 ```
+
+For `--choose current`, include `--observed <token>` from the review that
+showed the owner the live value. If the subject changes, show the new value
+and ask again before recording a choice. Never substitute a fresh token.
 
 ### Multi-step work (legacy lane, optional)
 
@@ -137,8 +155,9 @@ shows what would be abandoned.
 ### Retrieval
 
 Use `get --key <key>` for an exact subject (`--json` for its token),
-`search --query <words>` for task-language discovery across hot, cold-current
-and historical memory, and `cold` to list cooled subjects with their first
+`search --query <words> --current` for active hot and cold-current subjects
+(`search --query <words>` includes history), `held` to list unsettled held
+candidates, and `cold` to list cooled subjects with their first
 sentence (newest 100; `--prefix` narrows). Plain reads use the checkpoint; add
 `--audit` to search from a fresh full audit. The index is a rebuildable cache,
 never memory authority. Retrieval never changes hot residency.
@@ -150,5 +169,5 @@ preserved evidence, and ask the owner before using `quarantine-authority` or
 `restore-authority`. Quarantine preserves exact bytes and remains a blocker;
 it never dismisses a conflict or accepts an unreferenced ID. A wedged save
 that `doctor` names is repaired only on the owner's word with
-`recover-save <id> --cancel|--rebuild --summary "..."`. `BIMRI-PROTOCOL.md` is
+`recover-save <id> --cancel --human-approved|--rebuild --summary "..."`. `BIMRI-PROTOCOL.md` is
 the normative specification.

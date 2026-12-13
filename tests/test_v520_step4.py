@@ -45,6 +45,12 @@ import uuid
 from pathlib import Path
 
 
+if __package__:
+    from .release_history import release_bytes
+else:
+    from release_history import release_bytes
+
+
 REPOSITORY = Path(__file__).resolve().parents[1]
 ENGINE = REPOSITORY / "bimri-engine.py"
 CRASH_WORKER = REPOSITORY / "tests" / "crash_worker.py"
@@ -100,7 +106,7 @@ CHAT_SENTENCE_RE = re.compile(
     r"runs are for deliberate multi-step work\."
 )
 AGENT_BLOCK_HEADER = (
-    "## BIMRI Engine v5.2.2 | Authority Format v5.1.0 | "
+    "## BIMRI Engine v5.2.3 | Authority Format v5.1.0 | "
     "State Format v5.2.1 | Hot Grammar v5.0.2"
 )
 # D6.1 --json object (section 06 1.4 adds "checkpoint", local decision 15).
@@ -389,16 +395,13 @@ def stamp(hours_ago):
 
 
 def public_release_engine(workspace, commit):
-    shown = subprocess.run(
-        ["git", "-c", f"safe.directory={REPOSITORY.as_posix()}", "show",
-         f"{commit}:bimri-engine.py"],
-        cwd=str(REPOSITORY), capture_output=True, timeout=60,
-    )
-    if shown.returncode == 0:
-        engine = workspace / f"release-{commit}.py"
-        engine.write_bytes(shown.stdout)
-        return engine
-    return None
+    try:
+        shown = release_bytes(commit, "bimri-engine.py")
+    except unittest.SkipTest:
+        return None
+    engine = workspace / f"release-{commit}.py"
+    engine.write_bytes(shown)
+    return engine
 
 
 def frozen_release_engine(workspace):
@@ -1188,7 +1191,8 @@ class V520Step4ReadBriefTest(unittest.TestCase):
 
     def test_5_1_0_read_preserves_pre_manifest_layout(self):
         old_engine = public_release_engine(self.workspace, "2b34cbc")
-        self.assertIsNotNone(old_engine, "checkout must include public 5.1.0 history")
+        if old_engine is None:
+            self.skipTest("checkout does not include public 5.1.0 history")
         root = self.workspace / "pre-manifest"
         started = self.cli("start", "--actor", "historical", root=root, engine=old_engine)
         self.cli("close", "--run", RUN_RE.search(started.stdout).group(1),
@@ -1412,7 +1416,7 @@ class V520Step4ReadBriefTest(unittest.TestCase):
         prefix = ['/opt/py"3/python', "/srv/x y/bimri-engine.py"]
         (self.bdir() / "runtime.local.json").write_text(
             json.dumps({
-                "version": "5.2.2", "host_bound": True,
+                "version": "5.2.3", "host_bound": True,
                 "python_executable": prefix[0], "engine_path": prefix[1],
                 "argv_prefix": prefix,
             }, indent=2, sort_keys=True) + "\n",
@@ -1718,7 +1722,7 @@ class V520Step4ReadBriefTest(unittest.TestCase):
         self.assertIn("=== BIMRI BRIEF read", install)
         self.assertNotIn("[hook-identity-missing]", install)
         claude = normalized((REPOSITORY / "CLAUDE.md").read_text("utf-8"))
-        self.assertIn("Use BIMRI engine v5.2.2", claude)
+        self.assertIn("Use BIMRI engine v5.2.3", claude)
         self.assertNotIn("v5.1.2", claude)
         self.assertNotIn("confirm the test run closes", claude)
         self.assertNotIn("allocate or resume the correct run", claude)
@@ -1778,18 +1782,11 @@ class V520Step4ReadBriefTest(unittest.TestCase):
 
     def test_hooks_example_is_unchanged(self):
         # D8.2: hooks-example.json is unchanged from the 5.1.2 release.
-        shown = subprocess.run(
-            ["git", "-c", "safe.directory={}".format(REPOSITORY.as_posix()),
-             "show", "{}:hooks-example.json".format(PRIOR_RELEASE_COMMIT)],
-            cwd=str(REPOSITORY), capture_output=True, timeout=60,
-        )
-        if shown.returncode != 0:
-            self.skipTest("release commit {} unavailable".format(
-                PRIOR_RELEASE_COMMIT))
+        shown = release_bytes(PRIOR_RELEASE_COMMIT, "hooks-example.json")
         current = (REPOSITORY / "hooks-example.json").read_bytes()
         self.assertEqual(
             current.replace(b"\r\n", b"\n"),
-            shown.stdout.replace(b"\r\n", b"\n"),
+            shown.replace(b"\r\n", b"\n"),
         )
 
     # ========================================================================

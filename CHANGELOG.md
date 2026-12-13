@@ -3,6 +3,43 @@
 This file records the public BIMRI architecture history. Historical instruction
 files are preserved under [`legacy/`](legacy/) and are not current installers.
 
+## 5.2.3
+
+- Hardened recovery and write reliability: withdraws unsealed interrupted
+  authority transition markers that recorded no applying/failed records or
+  head advance, never lets `doctor` report `PASSED` while a live transition
+  marker blocks writes, adds Windows retry on `engine.lock` initial creation
+  and `unlink`/`replace` temp cleanup on `BaseException`, adds `settlement` to
+  `AUTHORITY_KINDS`, ignores atomic-staging `.bimri-new-*`/`.bimri-tmp-*`
+  dotfiles cleanly while pruning leftover temp litter during healthy
+  maintenance/diagnostics, extracts audit run/proposal watermarks from parsed
+  JSON fields instead of raw conflict text, enforces `recover-run --human-approved`
+  without `--abandon` and crash-resumable `--abandon`, validates Windows
+  backslashes and escaping live pointers, returns exit code `2` on
+  `PipeTolerantConsole` flush failures, and avoids default `doctor` exit-3
+  deadlocks on large completed-ticket backlogs. On warm stores it releases
+  the lock between batches and keeps recent retryable tickets intact.
+- Improved obsolete-review closure and held-candidate visibility: keeps
+  `derive_contested_satisfaction` ephemeral without inventing synthetic owner
+  approval when an independent later confirmed save makes a candidate's
+  post-state true, allows `resolve --choose dismiss` and `--choose current`
+  after live memory has moved. Use `--observed` with the reviewed subject's
+  token to keep that value. Recovery finishes interrupted choices and their
+  linked settlements (`--settles`). The release also adds the
+  on-demand `held` (`--json`) and `status --held` views without adding startup
+  prompts.
+- Improved practical retrieval and save ergonomics: emits `token` on both `HOT`
+  and `COLD` matches in `search --json` and `recall --query --json`, adds
+  Unicode lexical tokenization and contraction/possessive normalization with a
+  safe all-filler fallback, retains region terms such as US in queries,
+  adds `--current` to `search`, sorts `--history`
+  newest-first, allows `--operation close` on Tier 3 patterns and `--tags ""`
+  to clear tags distinctly from omission even on compacted retries,
+  allows `V*:head:*` saves when an unchanged hot entry
+  cooled after observation, and refuses non-head tokens ahead of head.
+- Each checkpoint re-proves once under `5.2.3-authority-1` while keeping
+  authority format `5.1.0`, state format `5.2.1`, and hot grammar `5.0.2`.
+
 ## 5.2.2
 
 - An update accepts an earlier completed update receipt whose project folder
