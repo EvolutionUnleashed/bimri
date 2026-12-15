@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-BIMRI Engine v5.2.3 (authority store v5.1.0; state v5.2.1; hot grammar v5.0.2)
+BIMRI Engine v5.2.4 (authority store v5.1.0; state v5.2.1; hot grammar v5.0.2)
 Portable, human-governed memory for local agents.
 
 The shared memory is a generated Markdown view. Agents work in independent
@@ -56,7 +56,8 @@ except ImportError:  # pragma: no cover
     msvcrt = None
 
 
-ENGINE_VERSION = "5.2.3"
+ENGINE_VERSION = "5.2.4"
+V5_2_3_ENGINE_VERSION = "5.2.3"
 V5_2_2_ENGINE_VERSION = "5.2.2"
 V5_2_1_ENGINE_VERSION = "5.2.1"
 V5_2_0_ENGINE_VERSION = "5.2.0"
@@ -124,11 +125,13 @@ AUDIT_COPY_FINDING_RE = re.compile(
     r"(proposal|decision|conflict|resolution|settlement) (\S+) \(([^()\s]+)\): "
 )
 AUDIT_COPY_DRIFT_LINES = 20
+# Only these engine scratch names are eligible for cleanup and exclusion.
+ENGINE_TEMP_NAME = re.compile(r"[.]bimri-(?:tmp|new)-[a-z0-9_]{6,8}")
 PRIOR_EVIDENCE_INVALID_PREFIX = "prior audit manifest evidence is invalid"
 # 5.2.0 binds a facts generation and the full-audit time into a schema-2
 # checkpoint, so a verdict an earlier engine published no longer proves what
 # this engine requires; every existing checkpoint re-proves once.
-AUTHORITY_POLICY_VERSION = "5.2.3-authority-1"
+AUTHORITY_POLICY_VERSION = "5.2.4-authority-1"
 # Sealed checkpoints older engines wrote stay readable as comparison evidence
 # inside transition markers and blocked records, never as a current verdict.
 PRIOR_AUDIT_POLICY_PAIRS = frozenset({
@@ -140,6 +143,7 @@ PRIOR_SCHEMA_TWO_POLICY_PAIRS = frozenset({
     (V5_2_0_ENGINE_VERSION, "5.2.0-authority-1"),
     (V5_2_1_ENGINE_VERSION, "5.2.1-authority-1"),
     (V5_2_2_ENGINE_VERSION, "5.2.2-authority-1"),
+    (V5_2_3_ENGINE_VERSION, "5.2.3-authority-1"),
 })
 AUDIT_WITNESS_SCHEMA_1_FIELDS = frozenset({
     "witness_schema", "engine_version", "memory_format_version",
@@ -1357,12 +1361,12 @@ def existing_store_lock(paths, timeout=10.0):
 
 @contextlib.contextmanager
 def diagnostic_read_scope(paths):
-    """Reuse validated facts during one locked, non-authoring report.
+    """Reuse validated facts during one locked, non-authoring read pass.
 
     Status enters this scope only after its lifecycle/view repair. The full
     governance audit still runs; cached facts merely avoid re-reading and
-    re-validating the same historical dependencies. No authority-writing
-    command enables the scope, and no result survives lock release.
+    re-validating the same historical dependencies. The code-only installer
+    opens a fresh scope per read-only audit and exits before any writes.
     """
     if paths.diagnostic_read_cache is not None:
         raise BimriError("diagnostic read scopes cannot be nested.")
@@ -4797,7 +4801,7 @@ def _authority_storage_issues(
         [
             file
             for file in sorted(paths.settlements.glob("*"))
-            if not file.name.startswith((".bimri-tmp-", ".bimri-new-"))
+            if not ENGINE_TEMP_NAME.fullmatch(file.name)
         ]
         if only is None
         else [settlement_path(paths, pid) for pid in only.get("settlement", ())]
@@ -4908,8 +4912,15 @@ def audit_witness_roots(paths):
     )
 
 
-def audit_witness_manifest(paths):
+def audit_witness_manifest(paths, *, transition=None):
     """Hash a closed inventory without following redirected directory entries."""
+    # Recover a frozen pre-5.2.4 transaction under the exact policy it sealed.
+    # Its completion hash, unlike a drift comparison, must match byte for byte.
+    completion = (transition or {}).get("scope", {}).get("completion")
+    include_temps = completion is not None and completion["witness"]["engine_version"] in {
+        V5_1_1_ENGINE_VERSION, V5_1_2_ENGINE_VERSION, V5_2_0_ENGINE_VERSION,
+        V5_2_1_ENGINE_VERSION, V5_2_2_ENGINE_VERSION, V5_2_3_ENGINE_VERSION,
+    }
     manifest = []
     for root in audit_witness_roots(paths):
         if root == paths.settlements and not root.exists() and not path_is_redirected(root):
@@ -4940,6 +4951,8 @@ def audit_witness_manifest(paths):
                 raise BimriError(
                     f"audit witness refused non-file path {relative}."
                 )
+            if not include_temps and ENGINE_TEMP_NAME.fullmatch(path.name):
+                continue
             try:
                 digest = sha256_bytes(path.read_bytes())
             except OSError as exc:
@@ -6494,8 +6507,21 @@ def audit_checkpoint_drift_delta(
 ):
     """Complete per-path divergence between two witnessed inventories."""
     allowed = set(allowed_manifest_paths or ())
-    prior_by_path = {item["path"]: item["sha256"] for item in prior_manifest}
-    current_by_path = {item["path"]: item["sha256"] for item in manifest}
+
+    def protected_hashes(rows):
+        # Project only for comparison. The caller verifies the original
+        # generation, count, seal and witness binding before reaching here.
+        result = {}
+        for item in rows:
+            path = item["path"]
+            if ("/.bimri-" in path and scoped_protected_path_is_valid(path)
+                    and ENGINE_TEMP_NAME.fullmatch(path.rsplit("/", 1)[1])):
+                continue
+            result[path] = item["sha256"]
+        return result
+
+    prior_by_path = protected_hashes(prior_manifest)
+    current_by_path = protected_hashes(manifest)
     changed = [
         {
             "path": path,
@@ -6971,7 +6997,7 @@ def write_audit_witness(
         if run_facts is None:
             run_facts = audit_witness_run_facts(paths, state)
         if manifest is None:
-            manifest = audit_witness_manifest(paths)
+            manifest = audit_witness_manifest(paths, transition=transition)
         manifest = normalize_audit_manifest(manifest)
         run_facts = normalize_audit_run_facts(run_facts)
         created_at = (
@@ -8823,7 +8849,7 @@ def reconcile_audit_transition(paths, state):
                 ),
             )
         else:
-            manifest = audit_witness_manifest(paths)
+            manifest = audit_witness_manifest(paths, transition=marker)
             run_facts = audit_witness_run_facts(paths, state)
     except (BimriError, OSError, UnicodeError, ValueError, TypeError) as exc:
         reasons.append(f"interrupted authority transition audit failed: {exc}")
@@ -9343,34 +9369,13 @@ def audit_checkpoint_mismatch_issues(
                 "trust from the full audit"
             ]
     if prior_manifest != manifest:
-        allowed_manifest_paths = set(allowed_manifest_paths or ())
-        prior_by_path = {
-            item["path"]: item["sha256"] for item in prior_manifest
-        }
-        current_by_path = {
-            item["path"]: item["sha256"] for item in manifest
-        }
-        changed = sorted(
-            path for path in prior_by_path.keys() & current_by_path.keys()
-            if (
-                prior_by_path[path] != current_by_path[path]
-                and path not in allowed_manifest_paths
-            )
-        )
-        added = sorted(
-            path for path in current_by_path.keys() - prior_by_path.keys()
-            if path not in allowed_manifest_paths
-        )
-        deleted = sorted(
-            path for path in prior_by_path.keys() - current_by_path.keys()
-            if path not in allowed_manifest_paths
+        delta = audit_checkpoint_drift_delta(
+            prior_manifest, manifest, allowed_manifest_paths
         )
         details = []
-        for label, values in (
-            ("changed", changed), ("added", added), ("deleted", deleted)
-        ):
+        for label, values in delta.items():
             if values:
-                sample = ", ".join(values[:3])
+                sample = ", ".join(row["path"] for row in values[:3])
                 suffix = f", +{len(values) - 3} more" if len(values) > 3 else ""
                 details.append(f"{label} {len(values)}: {sample}{suffix}")
         if details:
@@ -10398,7 +10403,7 @@ def require_governance_for_resolution_retry(
         manifest = None
         run_facts = None
         try:
-            manifest = audit_witness_manifest(paths)
+            manifest = audit_witness_manifest(paths, transition=transition)
             run_facts = audit_witness_run_facts(paths, state)
             issues = authority_transition_completion_issues(
                 paths, state, transition, manifest, run_facts
@@ -12009,6 +12014,7 @@ def validate_proposal(
             raise BimriError("proposal preflight receipt fields are invalid.")
         accepted_receipt_engines = {
             ENGINE_VERSION,
+            V5_2_3_ENGINE_VERSION,
             V5_2_2_ENGINE_VERSION,
             V5_2_1_ENGINE_VERSION,
             V5_2_0_ENGINE_VERSION,
@@ -12178,6 +12184,7 @@ def validate_decision(decision, proposal_id):
         clean_scalar(decision.get("summary"), "abandoned decision summary", 1000)
         if decision.get("engine_release") not in {
             ENGINE_VERSION,
+            V5_2_3_ENGINE_VERSION,
             V5_2_2_ENGINE_VERSION,
             V5_2_1_ENGINE_VERSION,
             V5_2_0_ENGINE_VERSION,
@@ -12664,7 +12671,41 @@ def resolution_close_effect_at_revision(
     )
 
 
-def validate_resolution_effect(paths, state, conflict, resolution):
+def recover_legacy_cold_start(paths, state, conflict, resolution):
+    """Recognise the old applying intent that used a cooled head as its base.
+
+    A legacy conflict can only prove its frozen value in a hot revision.
+    Require both that original contested decision and independent evidence
+    of the identical cold line at the recorded start. Return a copy for
+    completion, never rewrite an intent during an audit or change its choice.
+    """
+    before = resolution["revision_before"]
+    intended = resolution.get("intended_revision_after")
+    choice = resolution["choice"]
+    if (
+        conflict["bimri_version"] not in LEGACY_V5_FORMATS
+        or not conflict["proposal_ids"]
+        or not conflict.get("current_line")
+        or resolution["bimri_version"] != MEMORY_FORMAT_VERSION
+        or resolution["status"] != "applying"
+        or "kept_hash" in resolution or "kept_line" in resolution
+        or intended is None
+        or (intended != before if choice in {"current", "dismiss"} else intended <= before)
+    ):
+        return None
+    cold = accepted_cold_current_at_revision(paths, state, conflict["key"], before)
+    if cold is None or cold["raw"] != conflict["current_line"]:
+        return None
+    contested = conflict_snapshot_revision(paths, state, conflict)
+    if contested >= before:
+        return None
+    corrected = dict(resolution, revision_before=contested)
+    if choice == "current":
+        corrected.update(kept_hash=conflict["current_hash"], kept_line=cold["raw"])
+    return validate_resolution_record(corrected, conflict=conflict)
+
+
+def validate_resolution_effect(paths, state, conflict, resolution, *, new_intent=False):
     validate_resolution_state_bounds(paths, state, resolution)
     starting_current = conflict_current_at_revision(
         paths,
@@ -12679,6 +12720,12 @@ def validate_resolution_effect(paths, state, conflict, resolution):
         else "absent"
     )
     if starting_hash != conflict["current_hash"]:
+        if not new_intent and starting_current is None:
+            corrected = recover_legacy_cold_start(paths, state, conflict, resolution)
+            if corrected is not None:
+                return validate_resolution_effect(
+                    paths, state, conflict, corrected, new_intent=True
+                )
         raise BimriError(
             "resolution revision_before does not match the conflict's "
             "recorded current value."
@@ -16368,6 +16415,7 @@ def validate_save_ticket(paths, record, expected_id, directory):
         raise BimriError("save ticket BIMRI version is invalid.")
     if record["engine_release"] not in {
         ENGINE_VERSION,
+        V5_2_3_ENGINE_VERSION,
         V5_2_2_ENGINE_VERSION,
         V5_2_1_ENGINE_VERSION,
         V5_2_0_ENGINE_VERSION,
@@ -17608,13 +17656,16 @@ def resume_save_preflight(paths, state, ticket, marker):
             f"its observation is now {verdict} under the live marker",
         ))
     proposal = payload["proposal"]
-    # An interrupted 5.2.0 or 5.2.1 marker binds the exact proposal bytes,
+    # An interrupted earlier 5.2 marker binds the exact proposal bytes,
     # including the preflight receipt's producer. A ticket may also have been
     # replanned by this release before the marker was written. Try the old
     # producer only when its bytes reproduce the already-sealed digest.
     producer = ticket["engine_release"]
     if (
-        producer in {V5_2_0_ENGINE_VERSION, V5_2_1_ENGINE_VERSION, V5_2_2_ENGINE_VERSION}
+        producer in {
+            V5_2_0_ENGINE_VERSION, V5_2_1_ENGINE_VERSION,
+            V5_2_2_ENGINE_VERSION, V5_2_3_ENGINE_VERSION,
+        }
         and sha256_text(proposal_file_text(proposal)) != ticket["proposal_sha256"]
     ):
         historical = copy.deepcopy(proposal)
@@ -17829,7 +17880,7 @@ def publish_authority_full_replay(paths, state, marker):
     incomplete_reason = (
         "interrupted authority transition has no frozen post-effect closure"
     )
-    manifest = audit_witness_manifest(paths)
+    manifest = audit_witness_manifest(paths, transition=marker)
     run_facts = audit_witness_run_facts(paths, state)
     issues = [
         issue for issue in authority_transition_completion_issues(
@@ -19401,7 +19452,7 @@ def recover_interrupted_authority(paths, state):
             read_json_strict(cpath, cpath.name),
             expected_conflict_id=path.stem,
         )
-        validate_resolution_effect(paths, state, conflict, resolution)
+        resolution = validate_resolution_effect(paths, state, conflict, resolution)
         intended = resolution["intended_revision_after"]
         # Keep and dismiss have no memory write to replay. The completed
         # effect validator below proves the frozen conflict at revision_before
@@ -19657,23 +19708,26 @@ def diagnostic_decisions(paths):
 
 
 def accepted_writers_for_key(paths, state, key, revision_number):
-    """Index historical writers once inside a locked diagnostic only."""
+    """Index validated writers up to the requested revision in a locked read."""
     cache = paths.diagnostic_read_cache
     if cache is not None:
         identity = ("accepted_writer_index", None)
-        if identity not in cache:
+        # Match the uncached scan. A broken later proposal must not cast
+        # doubt on an earlier choice. Publish only a complete, valid index.
+        if identity not in cache or cache[identity][0] < revision_number:
             grouped = {}
             for decision in diagnostic_decisions(paths):
-                if decision["outcome"] != "accepted":
+                if (decision["outcome"] != "accepted"
+                        or decision["revision"] > revision_number):
                     continue
                 proposal_id = decision["proposal_id"]
                 proposal = authority_proposal(paths, state, proposal_id)
                 grouped.setdefault(proposal["key"], []).append((
                     decision["revision"], proposal_id, decision, proposal
                 ))
-            cache[identity] = grouped
+            cache[identity] = (revision_number, grouped)
         return copy.deepcopy([
-            writer for writer in cache[identity].get(key, [])
+            writer for writer in cache[identity][1].get(key, [])
             if writer[0] <= revision_number
         ])
     writers = []
@@ -20019,7 +20073,7 @@ def cmd_resolve(paths, conflict_id, choice, human_approved=False, observed=None)
             else None
         )
         if existing:
-            validate_resolution_effect(paths, state, conflict, existing)
+            existing = validate_resolution_effect(paths, state, conflict, existing)
         validate_conflict_candidate_decisions(paths, conflict, existing)
         if existing and existing["status"] == "resolved":
             begin_resolve_write(paths, state, conflict_id)
@@ -20055,6 +20109,16 @@ def cmd_resolve(paths, conflict_id, choice, human_approved=False, observed=None)
             entries, state, key=conflict["key"]
         )
         actual_hash = line_hash(current["raw"]) if current else "absent"
+        if current is not None and current.get("storage") == "cold":
+            # A warm checkpoint proves the head but the chosen subject's
+            # archive or cooling decision could have disappeared since then.
+            validate_selected_cold_archive_binding(
+                paths, conflict["key"], state["cold_current"][conflict["key"]]
+            )
+            validate_cold_snapshot_revision(
+                paths, state, current, state["head_revision"],
+                f"resolution {conflict_id} cold subject",
+            )
 
         proposal = None
         legacy_resume = bool(
@@ -20203,10 +20267,15 @@ def cmd_resolve(paths, conflict_id, choice, human_approved=False, observed=None)
                 "to review the latest state before resolving it."
             )
 
-        # Cooling can move an unchanged line out of the hot snapshot.
+        # Legacy conflicts predate storage metadata. Their nonempty
+        # snapshot was necessarily hot when the decision was contested.
         changed_residency = (
-            conflict.get("extra", {}).get("current_storage") == "hot"
-            and current is not None and current.get("storage") == "cold"
+            current is not None and current.get("storage") == "cold"
+            and (
+                conflict.get("extra", {}).get("current_storage") == "hot"
+                or (conflict["bimri_version"] in LEGACY_V5_FORMATS
+                    and conflict.get("current_line") is not None)
+            )
         )
         revision_before = (
             existing.get("revision_before")
@@ -20256,7 +20325,15 @@ def cmd_resolve(paths, conflict_id, choice, human_approved=False, observed=None)
             conflict=conflict,
             expected_conflict_id=conflict_id,
         )
-        validate_resolution_state_bounds(paths, state, resolution)
+        # Prove the starting snapshot and every candidate base before
+        # creating a transition, recording intent or applying a proposal.
+        preflight = resolution
+        if choice == "current":
+            # Keeping a value writes no revision. Its exact historical
+            # effect, including any cold generation, is already knowable.
+            preflight = dict(resolution, status="resolved",
+                             revision_after=resolution["intended_revision_after"])
+        validate_resolution_effect(paths, state, conflict, preflight, new_intent=True)
         begin_resolve_write(paths, state, conflict_id)
         atomic_write_json(resolution_path, resolution)
         try:
@@ -22329,7 +22406,7 @@ def clean_safe_temp_litter(paths):
     cleaned = []
     touched_parents = set()
     for path in sorted(temp_files):
-        if not re.fullmatch(r"[.]bimri-(?:tmp|new)-[a-z0-9_]{6,8}", path.name):
+        if not ENGINE_TEMP_NAME.fullmatch(path.name):
             continue
         if path_is_redirected(path) or not path.is_file():
             continue
@@ -22359,11 +22436,6 @@ def _filter_cleaned_temp_warnings(warnings, cleaned):
     for rel in cleaned:
         filtered.append(f"cleaned abandoned temporary file {rel}.")
     return filtered
-
-
-def _cleaned_hits_witness_root(cleaned):
-    prefixes = tuple(f".bimri/{name}/" for name in AUDIT_WITNESS_ROOT_NAMES)
-    return any(rel.startswith(prefixes) for rel in cleaned)
 
 
 def cmd_maintain(paths):
@@ -24920,11 +24992,6 @@ def doctor_live_audit(paths, state, sync_error=None, extra_errors=()):
             cleaned = clean_safe_temp_litter(paths)
             if cleaned:
                 warnings = _filter_cleaned_temp_warnings(warnings, cleaned)
-                if _cleaned_hits_witness_root(cleaned):
-                    if not write_audit_witness(paths, state):
-                        errors.append(
-                            "authority recovery needed: checkpoint publication failed after temp cleanup"
-                        )
     if (
         not errors
         and not any(line.startswith("unfinished applying decision ") for line in warnings)
@@ -26754,6 +26821,9 @@ def code_update_receipt_identity(manifest):
         (V5_2_2_ENGINE_VERSION, V5_2_0_STATE_FORMAT_VERSION),
         (V5_2_2_ENGINE_VERSION, PRIOR_STATE_FORMAT_VERSION),
         (V5_2_2_ENGINE_VERSION, STATE_FORMAT_VERSION),
+        (V5_2_3_ENGINE_VERSION, V5_2_0_STATE_FORMAT_VERSION),
+        (V5_2_3_ENGINE_VERSION, PRIOR_STATE_FORMAT_VERSION),
+        (V5_2_3_ENGINE_VERSION, STATE_FORMAT_VERSION),
         (ENGINE_VERSION, V5_2_0_STATE_FORMAT_VERSION),
         (ENGINE_VERSION, PRIOR_STATE_FORMAT_VERSION),
         (ENGINE_VERSION, STATE_FORMAT_VERSION),
@@ -27005,7 +27075,10 @@ def check_rollback_adapters(paths, policy, backup_dir, manifest):
             planned is None
             and current
             and manifest["engine_release"]
-            not in {V5_2_1_ENGINE_VERSION, V5_2_2_ENGINE_VERSION, ENGINE_VERSION}
+            not in {
+                V5_2_1_ENGINE_VERSION, V5_2_2_ENGINE_VERSION,
+                V5_2_3_ENGINE_VERSION, ENGINE_VERSION,
+            }
         ):
             # Receipts older than 5.2.1 lack post-install hashes. Keep the exact observed
             # file outside the project instructions before replaying rollback.
@@ -27363,6 +27436,12 @@ def require_quiescent_v5_handoff(quiescent, source_version):
         )
 
 
+def _update_audit(paths, version):
+    """Reuse validated history only within this locked, read-only pass."""
+    with diagnostic_read_scope(paths):
+        return read_only_store_audit(paths, accepted_versions={version})
+
+
 def cmd_code_only_update(
     source_paths,
     paths,
@@ -27408,7 +27487,7 @@ def cmd_code_only_update(
         merged_install_adapters(source_paths, paths.root)
         before = protected_store_manifest(paths)
         _state, pre_errors, _pre_warnings, _pre_governance = (
-            read_only_store_audit(paths, accepted_versions={source_version})
+            _update_audit(paths, source_version)
         )
         after_pre_audit = protected_store_manifest(paths)
         pre_audit_differences = protected_manifest_differences(
@@ -27494,9 +27573,7 @@ def cmd_code_only_update(
                     + "; ".join(differences)
                 )
             _state, post_errors, post_warnings, _post_governance = (
-                read_only_store_audit(
-                    paths, accepted_versions={source_version}
-                )
+                _update_audit(paths, source_version)
             )
             after = protected_store_manifest(paths)
             post_audit_differences = protected_manifest_differences(
@@ -27556,9 +27633,7 @@ def cmd_code_only_update(
                         + "; ".join(activation_differences)
                     )
                 _state, post_errors, post_warnings, _post_governance = (
-                    read_only_store_audit(
-                        paths, accepted_versions={MEMORY_FORMAT_VERSION}
-                    )
+                    _update_audit(paths, MEMORY_FORMAT_VERSION)
                 )
             manifest.update({
                 "status": (

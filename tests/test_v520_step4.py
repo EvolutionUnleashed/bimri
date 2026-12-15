@@ -106,7 +106,7 @@ CHAT_SENTENCE_RE = re.compile(
     r"runs are for deliberate multi-step work\."
 )
 AGENT_BLOCK_HEADER = (
-    "## BIMRI Engine v5.2.3 | Authority Format v5.1.0 | "
+    "## BIMRI Engine v5.2.4 | Authority Format v5.1.0 | "
     "State Format v5.2.1 | Hot Grammar v5.0.2"
 )
 # D6.1 --json object (section 06 1.4 adds "checkpoint", local decision 15).
@@ -1416,7 +1416,7 @@ class V520Step4ReadBriefTest(unittest.TestCase):
         prefix = ['/opt/py"3/python', "/srv/x y/bimri-engine.py"]
         (self.bdir() / "runtime.local.json").write_text(
             json.dumps({
-                "version": "5.2.3", "host_bound": True,
+                "version": "5.2.4", "host_bound": True,
                 "python_executable": prefix[0], "engine_path": prefix[1],
                 "argv_prefix": prefix,
             }, indent=2, sort_keys=True) + "\n",
@@ -1722,7 +1722,7 @@ class V520Step4ReadBriefTest(unittest.TestCase):
         self.assertIn("=== BIMRI BRIEF read", install)
         self.assertNotIn("[hook-identity-missing]", install)
         claude = normalized((REPOSITORY / "CLAUDE.md").read_text("utf-8"))
-        self.assertIn("Use BIMRI engine v5.2.3", claude)
+        self.assertIn("Use BIMRI engine v5.2.4", claude)
         self.assertNotIn("v5.1.2", claude)
         self.assertNotIn("confirm the test run closes", claude)
         self.assertNotIn("allocate or resume the correct run", claude)

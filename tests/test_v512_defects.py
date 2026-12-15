@@ -961,7 +961,7 @@ class V512DefectsTest(unittest.TestCase):
         status = self.cli("status")
         # v5.2 status header (D5.1) names the live state version too.
         self.assertIn(
-            "BIMRI engine v5.2.3 | memory format v5.1.0 | state v5.2.1 | "
+            "BIMRI engine v5.2.4 | memory format v5.1.0 | state v5.2.1 | "
             "revision V000001",
             status.stdout,
         )
@@ -970,16 +970,16 @@ class V512DefectsTest(unittest.TestCase):
         self.assertIn("<!-- BIMRI v5.0.2 |", self.hot())
         record = self.proposal(proposal)
         self.assertEqual(record["bimri_version"], "5.1.0")
-        self.assertEqual(record["preflight_receipt"]["engine_release"], "5.2.3")
+        self.assertEqual(record["preflight_receipt"]["engine_release"], "5.2.4")
         witness = self.witness()
-        self.assertEqual(witness["engine_version"], "5.2.3")
-        self.assertEqual(witness["policy_version"], "5.2.3-authority-1")
+        self.assertEqual(witness["engine_version"], "5.2.4")
+        self.assertEqual(witness["policy_version"], "5.2.4-authority-1")
         self.assertEqual(witness["memory_format_version"], "5.1.0")
 
         path = self.root / ".bimri" / "proposals" / f"{proposal}.json"
         for release, accepted in (
-            ("5.1.2", True), ("5.1.1", True), ("5.1.0", True), ("5.2.0", True), ("5.2.1", True), ("5.2.2", True),
-            ("5.2.4", False),
+            ("5.1.2", True), ("5.1.1", True), ("5.1.0", True), ("5.2.0", True), ("5.2.1", True), ("5.2.2", True), ("5.2.3", True),
+            ("5.2.5", False),
         ):
             with self.subTest(release=release):
                 record["preflight_receipt"]["engine_release"] = release
@@ -1063,8 +1063,8 @@ class V512DefectsTest(unittest.TestCase):
         served = self.cli("get", "--key", "policy.key")
         self.assertIn("Checkpoint probe.", served.stdout)
         republished = self.witness()
-        self.assertEqual(republished["engine_version"], "5.2.3")
-        self.assertEqual(republished["policy_version"], "5.2.3-authority-1")
+        self.assertEqual(republished["engine_version"], "5.2.4")
+        self.assertEqual(republished["policy_version"], "5.2.4-authority-1")
         self.assertEqual(republished["witness_schema"], 2)
         started = self.cli("start", "--actor", "after-reprove")
         self.assertNotIn("AUTHORITY RECOVERY NEEDED", started.stdout)
@@ -1106,8 +1106,8 @@ class V512DefectsTest(unittest.TestCase):
 
     def assert_upgrade_reproved(self):
         self.assertFalse(self.root.joinpath(".bimri", "audit-transition.json").exists())
-        self.assertEqual(self.witness()["engine_version"], "5.2.3")
-        self.assertEqual(self.witness()["policy_version"], "5.2.3-authority-1")
+        self.assertEqual(self.witness()["engine_version"], "5.2.4")
+        self.assertEqual(self.witness()["policy_version"], "5.2.4-authority-1")
         self.assertEqual(self.witness()["witness_schema"], 2)
         self.assertIn("PASSED", self.cli("doctor", "--read-only").stdout)
         self.assertEqual(list(self.root.joinpath(".bimri", "audit-drift").glob("*.json")), [])
@@ -1208,7 +1208,7 @@ class V512DefectsTest(unittest.TestCase):
         # receipt names the format the update found.
         self.assertEqual(
             [(receipt["engine_release"], receipt["memory_format"]) for receipt in receipts],
-            [("5.2.3", "5.2.1")],
+            [("5.2.4", "5.2.1")],
         )
         manifest_path = sorted(
             self.root.joinpath(".bimri-update-backups").glob("*/install-manifest.json")
@@ -1219,21 +1219,21 @@ class V512DefectsTest(unittest.TestCase):
         receipt["memory_format"] = "5.1.0"
         manifest_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", "utf-8")
         repeated = self.install(self.root, "--quiescent")
-        self.assertIn("BIMRI 5.2.3 installed.", repeated.stdout)
+        self.assertIn("BIMRI 5.2.4 installed.", repeated.stdout)
         self.assertIn("Memory preservation: PASSED", repeated.stdout)
         self.assertEqual(
             sorted(
                 (receipt["engine_release"], receipt["memory_format"], receipt["status"])
                 for receipt in self.manifests(self.root)
             ),
-            [("5.1.1", "5.1.0", "installed"), ("5.2.3", "5.2.1", "installed")],
+            [("5.1.1", "5.1.0", "installed"), ("5.2.4", "5.2.1", "installed")],
         )
         receipt["engine_release"] = "9.9.9"
         manifest_path.write_text(json.dumps(receipt, indent=2, sort_keys=True) + "\n", "utf-8")
         refused = self.install(self.root, "--quiescent", check=False)
         self.assertEqual(refused.returncode, 2, refused.stdout + refused.stderr)
         self.assertIn("unsupported release identity", refused.stderr)
-        self.assertIn("BIMRI engine v5.2.3", self.cli("status").stdout)
+        self.assertIn("BIMRI engine v5.2.4", self.cli("status").stdout)
 
 
 def _sha256_json(value):

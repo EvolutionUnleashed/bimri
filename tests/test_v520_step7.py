@@ -61,7 +61,7 @@ PROPOSAL_RE = re.compile(r"\bR\d{6}-Q\d{3}\b")
 
 # D5.1 / section 05 1.3 line grammar.
 HEADER_RE = re.compile(
-    r"^BIMRI engine v5\.2\.3 \| memory format v5\.1\.0 \| "
+    r"^BIMRI engine v5\.2\.4 \| memory format v5\.1\.0 \| "
     r"state v(\d+\.\d+\.\d+) \| revision V(\d{6}) \| runs (\d+) \| "
     r"active (\d+)$"
 )

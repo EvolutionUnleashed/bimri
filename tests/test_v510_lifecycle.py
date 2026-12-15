@@ -3550,7 +3550,7 @@ class V510LifecycleTest(unittest.TestCase):
             timeout=120,
         )
 
-        self.assertIn("BIMRI 5.2.3 installed", installed.stdout)
+        self.assertIn("BIMRI 5.2.4 installed", installed.stdout)
         self.assertIn("Memory preservation: PASSED", installed.stdout)
         self.assertEqual(old_receipt_path.read_bytes(), old_receipt_bytes)
         self.assertEqual(self.root.joinpath("bimri.md").read_bytes(), hot_bytes)
@@ -3576,7 +3576,7 @@ class V510LifecycleTest(unittest.TestCase):
         self.assertTrue(backed_up_states)
         self.assertIn(old_state_bytes, [path.read_bytes() for path in backed_up_states])
         self.assertIn(
-            'ENGINE_VERSION = "5.2.3"',
+            'ENGINE_VERSION = "5.2.4"',
             self.root.joinpath("bimri-engine.py").read_text("utf-8"),
         )
 
@@ -3588,7 +3588,7 @@ class V510LifecycleTest(unittest.TestCase):
             self.protected_snapshot(self.root), protected_after_install
         )
         status = self.cli("status", engine=installed_engine, root=self.root)
-        self.assertIn("BIMRI engine v5.2.3", status.stdout)
+        self.assertIn("BIMRI engine v5.2.4", status.stdout)
 
         def without_derived_audit(snapshot):
             prefixes = (
@@ -3647,7 +3647,7 @@ class V510LifecycleTest(unittest.TestCase):
             root=REPOSITORY,
             timeout=120,
         )
-        self.assertIn("BIMRI 5.2.3 installed", repeated.stdout)
+        self.assertIn("BIMRI 5.2.4 installed", repeated.stdout)
         self.assertIn("Memory preservation: PASSED", repeated.stdout)
         self.assertEqual(
             self.root.joinpath(".bimri", "state.json").read_bytes(),
@@ -3698,7 +3698,7 @@ class V510LifecycleTest(unittest.TestCase):
                 self.assertEqual(
                     interrupted["status"], "prepared-for-authority-activation"
                 )
-                self.assertEqual(interrupted["engine_release"], "5.2.3")
+                self.assertEqual(interrupted["engine_release"], "5.2.4")
                 self.assertEqual(interrupted["memory_format"], "5.1.0")
                 interrupted["engine_release"] = "5.1.0"
                 manifests[0].write_text(
@@ -3726,7 +3726,7 @@ class V510LifecycleTest(unittest.TestCase):
                     root=REPOSITORY,
                     timeout=120,
                 )
-                self.assertIn("BIMRI 5.2.3 installed", retry.stdout)
+                self.assertIn("BIMRI 5.2.4 installed", retry.stdout)
                 self.assertEqual(self.state(case_root)["bimri_version"], "5.1.0")
                 self.assertEqual(case_root.joinpath("bimri.md").read_bytes(), hot_bytes)
                 self.assert_legacy_completion_required("R000011", case_root, case_root / "bimri-engine.py")
@@ -3788,7 +3788,7 @@ class V510LifecycleTest(unittest.TestCase):
             root=REPOSITORY,
             timeout=120,
         )
-        self.assertIn("BIMRI 5.2.3 installed", retry.stdout)
+        self.assertIn("BIMRI 5.2.4 installed", retry.stdout)
         self.assertEqual(self.state()["bimri_version"], "5.1.0")
         self.assertEqual(self.root.joinpath("bimri.md").read_bytes(), hot_bytes)
         self.assert_legacy_completion_required("R000011", self.root, self.root / "bimri-engine.py")
@@ -3887,7 +3887,7 @@ class V510LifecycleTest(unittest.TestCase):
             root=REPOSITORY,
             timeout=120,
         )
-        self.assertIn("BIMRI 5.2.3 installed", retry.stdout)
+        self.assertIn("BIMRI 5.2.4 installed", retry.stdout)
         self.assertEqual(self.state()["bimri_version"], "5.1.0")
         self.assertEqual(self.root.joinpath("bimri.md").read_bytes(), hot_bytes)
         self.assertEqual(

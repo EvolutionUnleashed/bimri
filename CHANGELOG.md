@@ -3,6 +3,24 @@
 This file records the public BIMRI architecture history. Historical instruction
 files are preserved under [`legacy/`](legacy/) and are not current installers.
 
+## 5.2.4
+
+- Resolving a v5.0.x conflict after its value moves to cold storage now
+  checks the original contested revision before writing. An interrupted
+  choice can finish when the stored evidence establishes the same value
+  and the intended effect.
+- Audits verify existing inventories before excluding temporary files
+  from comparisons. Cleaning up a temporary file no longer creates a
+  false warning on a later audit.
+- The installer reuses verified history within each read-only audit.
+  Each pass starts fresh. A damaged later proposal no longer causes
+  an audit to flag an earlier valid choice.
+- Git checks out Python sources with LF line endings. The populated
+  v5.0.2 fixture retains its exact bytes.
+- The first full audit establishes a `5.2.4-authority-1` checkpoint.
+  State remains v5.2.1. Older engines reject new 5.2.4 save records.
+  See [MIGRATION.md](MIGRATION.md) before updating.
+
 ## 5.2.3
 
 - Hardened recovery and write reliability: withdraws unsealed interrupted
