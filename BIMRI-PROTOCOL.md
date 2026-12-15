@@ -763,8 +763,9 @@ base. A v5.0.x conflict predates storage metadata. When the line has cooled
 unchanged, use the original contested revision for `revision_before` and bind
 a keep choice to the reviewed line at the intended revision.
 
-An earlier engine may have left an `applying` record pointing at a revision
-where that line was already cold. Recovery MAY correct the start on completion
+An earlier engine may have left an `applying` record or a `failed` proposal
+choice pointing at a revision where that line was already cold.
+Recovery MAY correct the start on completion
 only if the contested decisions prove the original hot line and the accepted
 cold history proves the identical line at the recorded start. Preserve the
 owner's choice and check its intended effect under the normal recovery rules.

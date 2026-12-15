@@ -12672,7 +12672,7 @@ def resolution_close_effect_at_revision(
 
 
 def recover_legacy_cold_start(paths, state, conflict, resolution):
-    """Recognise the old applying intent that used a cooled head as its base.
+    """Recognise an interrupted intent that used a cooled head as its base.
 
     A legacy conflict can only prove its frozen value in a hot revision.
     Require both that original contested decision and independent evidence
@@ -12687,7 +12687,8 @@ def recover_legacy_cold_start(paths, state, conflict, resolution):
         or not conflict["proposal_ids"]
         or not conflict.get("current_line")
         or resolution["bimri_version"] != MEMORY_FORMAT_VERSION
-        or resolution["status"] != "applying"
+        or resolution["status"] not in {"applying", "failed"}
+        or (resolution["status"] == "failed" and choice not in conflict["proposal_ids"])
         or "kept_hash" in resolution or "kept_line" in resolution
         or intended is None
         or (intended != before if choice in {"current", "dismiss"} else intended <= before)
@@ -20088,6 +20089,15 @@ def cmd_resolve(paths, conflict_id, choice, human_approved=False, observed=None)
             raise BimriError(
                 "resolve requires --human-approved after the owner explicitly "
                 "chooses an option. This is an attestation, not authentication."
+            )
+        # A failed v5.1 record still binds the owner's exact choice.
+        # Older failed resolutions predate this precommitted intent.
+        if (existing and existing["status"] == "failed"
+                and existing["bimri_version"] == MEMORY_FORMAT_VERSION
+                and existing["choice"] != choice):
+            raise BimriError(
+                f"{conflict_id} failed while applying choice "
+                f"{existing['choice']}; retry that choice."
             )
         if (
             existing

@@ -9,6 +9,8 @@ files are preserved under [`legacy/`](legacy/) and are not current installers.
   checks the original contested revision before writing. An interrupted
   choice can finish when the stored evidence establishes the same value
   and the intended effect.
+- A failed proposal choice recorded in the v5.1 format requires explicit
+  approval to retry the same choice. A retry cannot select another option.
 - Audits verify existing inventories before excluding temporary files
   from comparisons. Cleaning up a temporary file no longer creates a
   false warning on a later audit.

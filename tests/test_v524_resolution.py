@@ -219,7 +219,7 @@ class LegacyResolutionTest(unittest.TestCase):
                 self.assertFalse(self.marker.exists())
                 self.assertEqual((self.bdir / "state.json").read_bytes(), original)
 
-    def strand(self, choice, commit=True):
+    def strand(self, choice, commit=True, failed=False):
         """Write the old applying intent through the real transition boundary.
 
         5.2.3 used the cooled head and omitted kept_hash/kept_line. A proposal
@@ -239,6 +239,12 @@ class LegacyResolutionTest(unittest.TestCase):
             )
             engine.begin_resolve_write(paths, state, self.cid)
             engine.atomic_write_json(self.record, intent)
+            if failed:
+                self.assertEqual(choice, self.pid)
+                self.assertFalse(commit)
+                intent.update(status="failed", failed_at=engine.now_iso(),
+                              error="Interrupted during proposal application.")
+                engine.atomic_write_json(self.record, intent)
             if choice == self.pid and commit:
                 proposal = engine.authority_proposal(paths, state, self.pid)
                 proposed = engine.human_confirmed_proposal(proposal, preserve_source=True)
@@ -268,6 +274,32 @@ class LegacyResolutionTest(unittest.TestCase):
         self.assertNotEqual(self.cli(*self.choice("dismiss"), check=False).returncode, 0)
         self.assertNotEqual(self.cli("doctor", check=False).returncode, 0)
         self.assertEqual(self.record.read_bytes(), intent)
+        self.assertEqual(self.store.state()["head_revision"], self.head)
+        self.cli(*self.choice(self.pid))
+        self.assert_complete(self.pid)
+
+    def test_old_failed_proposal_requires_exact_retry_after_cooling(self):
+        self.fresh("old-failed")
+        self.strand(self.pid, commit=False, failed=True)
+        self.check_failed_retry()
+
+    def test_new_failed_proposal_requires_exact_retry(self):
+        self.fresh("new-failed")
+        paths = self.engine.Paths(self.store.root)
+        with mock.patch.object(self.engine, "apply_proposal",
+                               side_effect=OSError("Interrupted write")):
+            with self.assertRaisesRegex(OSError, "Interrupted write"):
+                self.engine.cmd_resolve(paths, self.cid, self.pid, human_approved=True)
+        self.check_failed_retry()
+
+    def check_failed_retry(self):
+        original = self.record.read_bytes()
+        self.assertEqual(json.loads(original)["status"], "failed")
+        self.assertNotEqual(self.cli("doctor", check=False).returncode, 0)
+        for choice in ("dismiss", "current"):
+            self.assertNotEqual(self.cli(*self.choice(choice), check=False).returncode, 0)
+        self.assertNotEqual(self.cli(*self.choice(self.pid)[:-1], check=False).returncode, 0)
+        self.assertEqual(self.record.read_bytes(), original)
         self.assertEqual(self.store.state()["head_revision"], self.head)
         self.cli(*self.choice(self.pid))
         self.assert_complete(self.pid)
