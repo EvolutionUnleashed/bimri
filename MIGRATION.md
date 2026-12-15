@@ -1,5 +1,21 @@
 # BIMRI Migration
 
+## BIMRI Cowork (CW3)
+
+BIMRI Cowork 1.2.0 uses its own file format. The v1–v3 importer below
+handles the original tiered Markdown editions. It cannot import CW3.
+
+Keep using your existing Cowork folder until you have reconciled its
+changes with the engine in a separate copy. An old `.bimri/` directory
+can predate work recorded in Cowork. Running the engine there can replace
+the visible memory with that earlier version.
+
+Keep an untouched copy of the entire folder. Before switching, check the
+root memory and every project against the original, review which decisions
+are confirmed and retire routines that edit `bimri.md` directly. In the
+test copy, have each agent save a change and retrieve the other agent's
+change in a fresh session. Resolve any inherited overflow warnings first.
+
 ## Upgrading from 5.1.x, 5.2.0, 5.2.1, 5.2.2 or 5.2.3 to 5.2.4
 
 Stop old writers and take a complete external snapshot of the project memory
