@@ -3,6 +3,37 @@
 This file records the public BIMRI architecture history. Historical instruction
 files are preserved under [`legacy/`](legacy/) and are not current installers.
 
+## 5.2.4
+
+- Checking `status` on an intact 5.1 store leaves its directory layout
+  unchanged. Earlier versions created empty save and settlement folders.
+- A delayed creation can no longer reopen a subject closed since the
+  agent last checked it. `save` returns `stale`. A legacy run must sync
+  before proposing the creation or review the `subject-closed` hold if
+  it had already staged it.
+- If a new write blocker remains at the final check of a successful copy
+  audit, `doctor` and `doctor --read-only` return `SUPERSEDED` with exit
+  code 3. A completed concurrent save can still leave the copy valid.
+- The agent instructions explain how to retry a save that may have
+  committed before an error and how to preserve tags during an update.
+- Resolving a v5.0.x conflict after its value moves to cold storage now
+  checks the original contested revision before writing. An interrupted
+  choice can finish when the stored evidence establishes the same value
+  and the intended effect.
+- A failed proposal choice recorded in the v5.1 format requires explicit
+  approval to retry the same choice. A retry cannot select another option.
+- Audits verify existing inventories before excluding temporary files
+  from comparisons. Cleaning up a temporary file no longer creates a
+  false warning on a later audit.
+- The installer reuses verified history within each read-only audit.
+  Each pass starts fresh. A damaged later proposal no longer causes
+  an audit to flag an earlier valid choice.
+- Git checks out Python sources with LF line endings. The populated
+  v5.0.2 fixture retains its exact bytes.
+- The first full audit establishes a `5.2.4-authority-1` checkpoint.
+  State remains v5.2.1. Older engines reject new 5.2.4 save records.
+  See [MIGRATION.md](MIGRATION.md) before updating.
+
 ## 5.2.3
 
 - Hardened recovery and write reliability: withdraws unsealed interrupted

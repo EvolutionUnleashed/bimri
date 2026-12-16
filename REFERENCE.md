@@ -15,7 +15,7 @@ problems go to [GitHub Issues](https://github.com/EvolutionUnleashed/bimri/issue
 | Migrate an older BIMRI store | [`MIGRATION.md`](MIGRATION.md) |
 | Review releases and architecture changes | [`CHANGELOG.md`](CHANGELOG.md) |
 
-The 5.2.3 engine uses authority format v5.1.0. Its writable state is v5.2.1 and the readable
+The 5.2.4 engine uses authority format v5.1.0. Its writable state is v5.2.1 and the readable
 hot-memory grammar remains v5.0.2.
 
 ## Supported AI Agent Runtimes
@@ -177,8 +177,9 @@ or `recall --query "..." --current --json`.
 This mode matches Unicode content words (normalizing contractions and possessives)
 against current subject keys, text and saved tags, and returns `token` on both
 `HOT` and `COLD` matches.
-Tags can record the owner's terminology, and `--tags ""` clears tags on save or
-propose. A missing term produces zero matches.
+A missing term produces zero matches. When updating a subject with `save`
+or `propose`, omit `--tags` to keep existing tags. Use `--tags ""` to clear
+them. If your shell drops empty arguments, use `--tags=` to clear them.
 Use exact-key `--history` for superseded decisions (newest first), `held` /
 `status --held` for unsettled held candidates, and `propose --operation close`
 (even on Tier 3 patterns) when a claim or pattern should be retired. Repeating a
@@ -201,11 +202,28 @@ A request ID identifies one logical change and must be reused after interruption
 <verified-python> bimri-engine.py save --request checkout-review-1 --key checkout.next-step --observed <returned-token> --tier 2 --new-subject --text "Verify retry behavior."
 ```
 
-Read the save result. `accepted` means the change was applied, `unchanged`
-means the current record already satisfied it, and `held`, `conflict` or
-`stale` require the agent to inspect the disposition. `cold` lists current
-subjects outside the startup brief. For a legacy staged workflow, explicitly
-request a run handle:
+Read the save result. `accepted` means the change was applied. `unchanged`
+means the record already satisfied it. Inspect `held`, `conflict` or
+`stale` before acting. Use `cold` to list current subjects outside the
+startup brief.
+
+If a save reports `failed`, exits with code 2 or returns incomplete output,
+check the error. The change may already have committed before a checkpoint
+or output error. Address the reported cause, then retry the same command
+with the original request ID, `--observed` token and all other arguments
+unchanged. BIMRI recognises the ID while the ticket exists or the monthly
+record is from the current or previous calendar month. A replay reports
+the original result. Use `get --key <key> --json` to check what is current.
+For older requests or uncertain dates, also check `get --key <key> --history`
+before retrying.
+
+An agent can see an absent key, then another agent can create and close it.
+The first agent's old creation request now returns `stale` even though the
+key is absent again. Check the history and respect the closure. To reopen
+deliberately, use a new ID and a fresh absence token with `--new-subject`.
+Changes to unrelated subjects do not require a new observation.
+
+For a legacy staged workflow, explicitly request a run handle:
 
 ```text
 <verified-python> bimri-engine.py start --open-run --actor codex
@@ -287,6 +305,11 @@ Proposals are applied by `sync` or `close`:
   --summary "Retry behavior verified."
 ```
 
+If the key was closed after the run's base revision, `propose` requires
+`sync` before you can create it again. If the key was created and closed
+after you staged its creation, `sync` or `close` holds the proposal as
+`subject-closed`. Review the history before deciding whether to reopen it.
+
 Every agent closes only its own explicit handle. When several runs are active,
 a handle-free close is refused.
 
@@ -318,7 +341,7 @@ validates the selected subject's archive month. Use the `--history` option
 with exact recall for prior generations and held candidates.
 
 The reference engine binds its compact checkpoint, `.bimri/audit-witness.json`,
-to the engine release, authority policy (`5.2.3-authority-1`), accepted head and
+to the engine release, authority policy (`5.2.4-authority-1`), accepted head and
 current state. Detailed inventory evidence lives in `.bimri/audit-manifest.json`.
 The checkpoint represents the last full audit plus subsequent verified engine
 writes. A warm save checks the accepted head and the records its decision
@@ -326,14 +349,22 @@ depends on. The engine records the protected paths it changes and uses them to
 advance the checkpoint. Damage elsewhere in history can surface when a later
 operation uses that record or when a full audit checks it.
 
-`status` reports the checkpoint condition. A cold `start` reports that an audit
-is needed. `doctor` and `review` normally verify a captured copy and release
+`status` reports the checkpoint condition. On an intact 5.1 store with its
+lock in place, it leaves the directory layout unchanged. It can still
+recreate a missing lock, finish an interrupted save or repair the generated
+view. A cold `start` reports that an audit is needed.
+
+`doctor` and `review` normally verify a captured copy and release
 the live lock after capture. When an exact lookup, a save or a default doctor
 needs a healthy checkpoint, it can rebuild one from private bytes and verify
 those bytes against the live store before publication. A competing change may
 require the same request to retry. Exit code 3 means capture was deferred or the
-result was superseded. A clean result covers the captured snapshot. Run
-`doctor --live` to verify the live store under lock and establish a checkpoint.
+result was superseded. If another writer leaves a transition or recovery
+block during a successful copy audit, `doctor` and `doctor --read-only`
+report `SUPERSEDED` at the final check. Inspect the warning and rerun
+`doctor` to check the current store. A completed concurrent write can still
+leave the captured snapshot valid. Run `doctor --live` to verify the live
+store under lock and establish a checkpoint.
 
 A cold proof needs space for a private copy of its inputs. The verifier reads
 the live files again before publication. After process death, a later cold

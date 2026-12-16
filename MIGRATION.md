@@ -1,6 +1,22 @@
 # BIMRI Migration
 
-## Upgrading from 5.1.x, 5.2.0, 5.2.1 or 5.2.2 to 5.2.3
+## BIMRI Cowork (CW3)
+
+BIMRI Cowork 1.2.0 uses its own file format. The v1–v3 importer below
+handles the original tiered Markdown editions. It cannot import CW3.
+
+Keep using your existing Cowork folder until you have reconciled its
+changes with the engine in a separate copy. An old `.bimri/` directory
+can predate work recorded in Cowork. Running the engine there can replace
+the visible memory with that earlier version.
+
+Keep an untouched copy of the entire folder. Before switching, check the
+root memory and every project against the original, review which decisions
+are confirmed and retire routines that edit `bimri.md` directly. In the
+test copy, have each agent save a change and retrieve the other agent's
+change in a fresh session. Resolve any inherited overflow warnings first.
+
+## Upgrading from 5.1.x, 5.2.0, 5.2.1, 5.2.2 or 5.2.3 to 5.2.4
 
 Stop old writers and take a complete external snapshot of the project memory
 and installed engine. Run the candidate installer with `--quiescent` from
@@ -14,13 +30,16 @@ close, resolution, owner cleanup, or moving a pattern to cold storage. The
 5.1.2 and 5.2.0 engines then report `unsupported BIMRI state version: 5.2.1`. Restore
 the entire pre-update snapshot to return to the older engine.
 
-A 5.2.1 or 5.2.2 store keeps state format 5.2.1, so those engines do not refuse
-it at the state version after 5.2.3 has saved. They reject the save tickets and
-proposal receipts that 5.2.3 stamps with its own release. Their exact reads and
-doctor report `authority recovery is required`, and their doctor asks for 5.2.3
-save tickets to be moved aside. Those records are not damaged: do not
-quarantine them or move them. Restore the entire pre-update snapshot to
-return to 5.2.1 or 5.2.2.
+Versions 5.2.1 through 5.2.3 can read the state format but reject save
+tickets and proposal receipts from 5.2.4. Keep those files intact even if an
+older engine reports `authority recovery is required`. A rollback requires
+the complete pre-update snapshot and loses later saves.
+
+If an earlier engine stopped while resolving an old conflict, keep its
+decision files and transition marker. Run `doctor` once with the new engine.
+It can finish an already committed choice when the historical evidence
+matches. If the proposal never committed, review the recorded choice and
+obtain renewed owner approval before retrying that same choice.
 
 Check both instruction files before cutover. An unpaired marker or extra
 protocol heading stops the installer. Keep owner text outside the managed
@@ -34,6 +53,20 @@ brief, observes a subject token, then uses one stable request ID per save.
 An existing staged legacy proposal remains pending until its owner authorises
 its disposition. Preview legacy cleanup before using it. Tier 1 stays in the
 brief until the owner changes or retires an entry.
+
+Check any saved commands or scripts before resuming work.
+
+- On updates, omit `--tags` to keep existing tags. Since 5.2.3, passing
+  `--tags ""` to `save` clears them. Remove empty defaults from older
+  adapters unless you intend to clear the tags.
+- Keep each save command until you know its outcome. A `failed` message,
+  exit code 2 or lost output can follow a committed save. Check the error
+  and retry a recent request with its original ID, observation token and
+  unchanged arguments. If the request may fall outside the
+  [recognition window](BIMRI-PROTOCOL.md#8-commit-protocol), inspect
+  the current value and history before retrying it.
+- If a creation returns `stale` for an absent key, inspect its history.
+  A close since your observation prevents an old request from reopening it.
 
 ## Earlier migration history
 

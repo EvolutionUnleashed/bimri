@@ -1,4 +1,4 @@
-# BIMRI Protocol Release v5.2.3
+# BIMRI Protocol Release v5.2.4
 
 Brief Interaction Memory and Retrieval Intelligence.
 
@@ -6,7 +6,7 @@ This document is the normative protocol for a portable, human-governed BIMRI
 memory folder. `AGENTS.md` is the short runtime adapter. `bimri-engine.py` is
 the reference implementation.
 
-The reference engine is v5.2.3. The mutable state supports v5.1.0, v5.2.0 and v5.2.1.
+The reference engine is v5.2.4. The mutable state supports v5.1.0, v5.2.0 and v5.2.1.
 New authority records retain the v5.1.0 format and the generated Markdown
 retains the v5.0.2 grammar. Frozen artifacts keep their original contracts.
 
@@ -416,13 +416,23 @@ archive row is never sufficient. Unrelated-key commits MUST NOT make an
 unchanged cold subject appear absent or stale. A true same-key generation
 change still requires `sync` before a new proposal is created.
 
+When creating an absent key, preflight MUST check for a committed close of
+that key after the observed revision. Absence at both revisions alone cannot
+establish that the subject stayed absent. If the key was closed in between,
+`save` MUST return `stale` for both an old absence token and an old brief
+token. A legacy `propose` based on a run predating the close MUST require
+`sync`. Neither case creates an owner conflict. An observation at or after
+the close can support a deliberate `--new-subject` request under the normal
+authority rules. Changes to other keys MUST NOT invalidate that observation.
+
 An admitted proposal binds `base_revision` to that current accepted head and
 `base_hash` to the exact keyed line hash, or literal `absent`. It MAY also
 carry one backward-readable `preflight_receipt` containing the engine release
 that created it, accepted-head revision and hash, and observed key hash. The
-v5.2.3 engine stamps new receipts with its own release. It accepts v5.1.0,
-v5.1.1, v5.1.2, v5.2.0, v5.2.1, v5.2.2 and v5.2.3 receipts. An older engine rejects a
-receipt stamped by a newer release: v5.2.2 rejects v5.2.3-authored receipts,
+v5.2.4 engine stamps new receipts with its own release. It accepts v5.1.0,
+v5.1.1, v5.1.2, v5.2.0, v5.2.1, v5.2.2, v5.2.3 and v5.2.4 receipts. An older engine rejects a
+receipt stamped by a newer release. For example, v5.2.3 rejects v5.2.4-authored
+receipts, v5.2.2 rejects v5.2.3-authored receipts,
 v5.2.1 rejects v5.2.2-authored receipts, v5.1.1 rejects v5.1.2-authored
 receipts and v5.1.0 rejects both v5.1.1 and v5.1.2. When present, the receipt MUST validate against
 the named immutable revision before the proposal may create a new concurrent
@@ -434,11 +444,14 @@ Every v5.1 proposal carries an explicit Boolean `new_subject`. A proposal based
 on cold-current memory additionally records `base_storage: cold` and binds the
 immutable cooling archive proposal and date. A held decision records exactly
 one of `classification-required`, `confirmed-user-authority-required`,
-`tier1-human-authority-required`, `capacity-residency-required`, or
-`owner-resolution-in-progress`. The final two may be assigned at apply time
-when pressure or an applying owner resolution appeared after preflight. Held
-decisions preserve the immutable intent, do not change current truth, do not
-reserve hot residency, and are not replayed as owner conflicts.
+`tier1-human-authority-required`, `capacity-residency-required`,
+`owner-resolution-in-progress` or `subject-closed`. Pressure or an applying
+owner resolution may require a hold after preflight. Only the application
+step may assign `subject-closed`. If a staged creation still targets an
+absent key but a committed close of that key intervened since its base
+revision, the engine MUST hold the creation instead of reopening the subject.
+Held decisions preserve the immutable intent, do not change current truth,
+do not reserve hot residency, and are not replayed as owner conflicts.
 
 An exact same-run retry for the same key and normalized caller-authored intent
 MUST return the existing proposal ID without changing any durable file. A
@@ -539,6 +552,18 @@ and a successful writable `doctor` copy older tickets into monthly receipts
 before removing the individual files. A retry prefers the individual ticket
 while both copies exist.
 
+An incomplete response, a `failed` message or exit code 2 alone cannot
+establish whether a save committed. An error can occur before the commit or
+after it, during checkpoint publication or output. For an uncertain result
+within the recognition window, the caller MUST check the error and retry
+with the original request ID, observation token and unchanged arguments
+once the reported problem is addressed. A recognised ID with different
+intent MUST be refused. Replaying a completed save reports its original
+outcome even if another writer has since changed or closed the key.
+If recognition is uncertain or has expired, inspect the current value and
+history before attempting the request again. A deliberate change based on
+a new observation requires a new request ID.
+
 All shared mutations MUST occur inside one short exclusive engine-lock
 section. A conforming commit performs these steps:
 
@@ -626,7 +651,7 @@ when the immutable preflight receipt and accepted authority prove genuine
 cross-run overlap. Same-run evolution, a run already stale at proposal time,
 capacity, validation, and policy refusal are not owner conflicts.
 
-State format and the rollback window (v5.2.3 reference engine). Authority
+State format and the rollback window (v5.2.4 reference engine). Authority
 artifacts keep the v5.1.0 memory format; `state.json` carries the state
 format. A new store is created at state format v5.2.1. An existing v5.1.0 or v5.2.0
 state advances to v5.2.1 before the first new save ticket is written, including
@@ -638,10 +663,10 @@ staging, a write while unsettled records withhold the checkpoint, or a retry
 under a retained transition marker) moves it in its own state write before
 its first effect. A v5.1.2 or v5.2.0 engine refuses a v5.2.1 state with
 `unsupported BIMRI state version: 5.2.1` before any state, log or authority
-write. Engine v5.2.3 keeps state format v5.2.1, so v5.2.1 and v5.2.2 engines
-read that state but reject the receipts and save tickets v5.2.3 stamps; only
-the complete pre-update snapshot returns a store to v5.2.1 or v5.2.2. A store
-that 5.2.3 has only read, started, journaled or lifecycle-closed retains its
+write. Engine v5.2.4 keeps state format v5.2.1. Versions v5.2.1 through
+v5.2.3 read that state but reject the receipts and save tickets v5.2.4 stamps.
+A rollback requires the complete pre-update snapshot. A store
+that 5.2.4 has only read, started, journaled or lifecycle-closed retains its
 previous state format; the first authority write (save, propose, sync, authority
 close, resolve, recover-run --abandon, recover-save, dismiss-held, a Tier 3 cooling)
 is one-way.
@@ -755,6 +780,19 @@ Otherwise the agent repeats the exact choice with `--human-approved` after the
 owner re-attests it. Once status becomes `resolved`, the record is durable
 decision authority and repeated resolution is idempotent without another
 write.
+
+Before recording a new intent or applying a candidate, the engine MUST verify
+the starting revision against the frozen conflict value and every candidate
+base. A v5.0.x conflict predates storage metadata. When the line has cooled
+unchanged, use the original contested revision for `revision_before` and bind
+a keep choice to the reviewed line at the intended revision.
+
+An earlier engine may have left an `applying` record or a `failed` proposal
+choice pointing at a revision where that line was already cold.
+Recovery MAY correct the start on completion
+only if the contested decisions prove the original hot line and the accepted
+cold history proves the identical line at the recorded start. Preserve the
+owner's choice and check its intended effect under the normal recovery rules.
 
 Every v5.1 `applying` or `failed` resolution records
 `intended_revision_after` before the chosen effect can commit. A recovered
@@ -1054,8 +1092,13 @@ chats can start. Recent tickets keep the original result and token. A live
 unsealed authority transition marker MUST block `doctor` from reporting
 `PASSED`, while unsealed interrupted transition markers with no `applying` or
 `failed` records or head movement MAY be withdrawn cleanly during recovery.
-A positive copy does not become the
-live checkpoint. `doctor --live` explicitly takes the full audit under lock.
+Before reporting a successful copy audit, both default and read-only
+`doctor` MUST recheck for a live blocker under the store lock. If a new
+transition marker or recovery block is present at that check, the command
+MUST return `SUPERSEDED` with exit code 3 without recording a passing
+verdict. A completed concurrent write alone still permits a pass for the
+captured revision. A positive copy does not become the live checkpoint.
+`doctor --live` explicitly takes the full audit under lock.
 For a cold checkpoint rebuild, the engine may verify private bytes while
 other chats read. Before publishing, it MUST compare the complete named input
 set and contents to the live store, check for an intervening cooperating writer,
@@ -1069,6 +1112,13 @@ retained full generation. The decoder MUST validate the base hash, the sealed
 delta, its reconstructed size and the original logical witness binding.
 Pruning MUST retain every base still needed by live, blocked or interrupted
 checkpoints. Fenced state and transition files may use compact JSON.
+
+The reference engine excludes regular scratch files whose complete filename
+matches `[.]bimri-(tmp|new)-[a-z0-9_]{6,8}` in the protected directories.
+For earlier inventories, verify the original count, hashes and seals before
+excluding these names on both sides of a drift comparison. Redirected entries
+and non-files still fail validation. The installer's byte-preservation checks
+cover the full protected tree, including scratch files.
 
 When intact prior path-and-hash evidence disagrees
 with that audit, the engine MUST NOT silently bless the new bytes: it MUST

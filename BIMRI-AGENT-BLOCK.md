@@ -1,4 +1,4 @@
-## BIMRI Engine v5.2.3 | Authority Format v5.1.0 | State Format v5.2.1 | Hot Grammar v5.0.2
+## BIMRI Engine v5.2.4 | Authority Format v5.1.0 | State Format v5.2.1 | Hot Grammar v5.0.2
 
 This project uses BIMRI portable memory. `bimri.md` is the small, readable
 current state. Full evidence and history live under `.bimri/`.
@@ -37,9 +37,8 @@ close. Keep the `Observed:` token; a save of a subject you read in the brief
 uses it. The brief is quiet about open review records; run `review` only when
 the owner asks or a concurrent choice matters to the current work
 (`review --all` only when legacy, recovery or satisfied history is relevant).
-If the brief reports `AUTHORITY RECOVERY NEEDED`, memory is still readable from the
-accepted head, but every save returns `failed` until the owner repairs the
-store with `doctor`.
+If the brief reports `AUTHORITY RECOVERY NEEDED`, the accepted head remains
+readable. New saves are blocked. Follow the recovery steps below.
 
 ### Remember
 
@@ -56,29 +55,32 @@ Save one memory change with one command, as soon as it is known:
   --rationale "why, in one line" --source agent --trust working
 ```
 
-Generate `<id>` yourself before the call (any unique string of letters,
-digits, `.`, `_`, `-`; a UUID is fine) and reuse the same `<id>` only to retry
-that same save after lost output. The same id with the same content returns
-the same result and writes nothing; the same id with different content is
-refused. `<token>` is the `token` of the record `get`, `search` or `cold`
-returned (`V000905:absent` for a subject that does not exist), or the brief's
-`Observed:` value for a subject you read in the brief. The first stdout line
-says what happened:
+Generate a unique `<id>` before each new save. A UUID works. Keep the exact
+command for retries. Use the `token` from `get`, `search` or `cold`, or the
+brief's `Observed:` value for a subject you read there. A token such as
+`V000905:absent` means the key was absent at that revision.
 
-- `accepted` or `unchanged`: remembered. Nothing else to do.
-- `held`: preserved, not current; the next line says why (owner authority,
-  Tier 1 admission, classification, capacity, an owner resolution in
-  progress). Tell the owner in plain words when it matters; never resubmit the
-  same claim to force it.
-- `stale`: the subject changed after you read it. Read it again with
-  `get --key <key> --json`, inspect what changed, and do not blindly overwrite
-  an unexpected peer decision; decide whether your change still applies, and if
-  so save again with that record's token and a NEW request id. Never rewrite
-  your text to match, never re-send the old token.
-- `conflict`: two durable writers overlapped; the owner chooses through
+Read the save result and any error output.
+
+- `accepted` or `unchanged` means the request succeeded. A replay reports
+  the original result. Use `get` to check whether it is still current.
+- `held` preserves the candidate without making it current. Read the reason
+  and tell the owner in plain words when it matters. Never resubmit the same
+  claim to force it.
+- `stale` means the subject changed. Read `get --key <key> --json` again.
+  An absent key may have been created and closed since you looked. Check
+  `get --key <key> --history` and respect the decision. If the change still
+  applies, use the fresh token and a new request ID. Never rewrite the
+  change just to make it pass.
+- `conflict` means two durable writers overlapped. The owner chooses through
   `review`.
-- `failed`: nothing was written; the error says why. Once the reported cause
-  is fixed, retry with the same request id.
+- `failed`, exit code 2 or incomplete output can occur even after a save
+  commits. Check the error. Once any reported problem is addressed, retry
+  the exact command with the same request ID, original `--observed` token and
+  all other arguments unchanged. A recognised ID with different content is
+  refused. BIMRI recognises a request while its ticket exists or its monthly
+  record is from this or the previous calendar month. For older or uncertain
+  requests, check the current value and history before considering a retry.
 
 Search before creating a subject; search covers cold memory, so cooled is
 never forgotten. To see what has cooled in an area, list it by key prefix
@@ -90,13 +92,12 @@ never forgotten. To see what has cooled in an area, list it by key prefix
 <verified-python> bimri-engine.py cold --prefix checkout.
 ```
 
-Use `--new-subject` only when the lowercase dotted key is genuinely new; an
-update without it on an absent key is held for classification. To update a
-subject, reuse its exact key and omit `--new-subject`; one current entry
-remains while the prior generation stays retrievable. Keys are how BIMRI
-detects concurrent changes to the same subject. Put changing versions, dates
-and workflow status in the entry text rather than minting a new key for each
-value.
+Use `--new-subject` only to create a subject or deliberately reopen a closed
+one. An update to an absent key without this flag is held for classification.
+For updates, reuse the exact lowercase dotted key and omit `--new-subject`.
+Omit `--tags` to keep existing tags. Use `--tags ""` only to clear them.
+Keep changing versions, dates and workflow status in the entry text so BIMRI
+can detect concurrent edits to the same subject.
 
 Use `--source user --trust confirmed` only for something the human directly
 stated. Agent inference is `--source agent --trust working`. External
@@ -138,10 +139,10 @@ and ask again before recording a choice. Never substitute a fresh token.
 For a long job that wants a running journal and a batch of proposals applied
 together, the run lane still exists: `start --open-run --actor <you>`,
 `journal --run`, `propose --run`, `sync --run`,
-`close --run --outcome success --summary "..."`. It owes a close. Close only
-your own explicit run. Never infer that another open run is abandoned; its
-original agent may close it, and any other recovery needs the owner's explicit
-word:
+`close --run --outcome success --summary "..."`. A `subject-closed` hold means
+the key was closed after you staged its creation. Check its history. Close
+every run you explicitly open. Leave other agents' runs to them unless the
+owner explicitly authorises recovery.
 
 ```text
 <verified-python> bimri-engine.py recover-run --run <run> --abandon --human-approved \
@@ -163,6 +164,9 @@ sentence (newest 100; `--prefix` narrows). Plain reads use the checkpoint; add
 never memory authority. Retrieval never changes hot residency.
 
 ### Damage
+
+If `doctor` reports `SUPERSEDED`, the check was inconclusive. Read the
+message and run `doctor` again before treating the store as healthy.
 
 For `AUTHORITY RECOVERY NEEDED`, run `doctor`, explain the exact record and
 preserved evidence, and ask the owner before using `quarantine-authority` or

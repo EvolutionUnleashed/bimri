@@ -63,6 +63,10 @@ two paths to its ignore rules explicitly.
 
 ## Agent Installation Contract
 
+**Using BIMRI Cowork 1.2.0 (CW3)?** Stop before installing into that folder.
+The engine cannot import CW3 automatically. See the
+[Cowork migration note](MIGRATION.md#bimri-cowork-cw3).
+
 1. Obtain this repository in a temporary local folder.
 2. Inspect the target for BIMRI v1-v4 or v5 files. Before every update or
    migration, stop every process executing the old engine, keep the folder
@@ -119,7 +123,7 @@ two paths to its ignore rules explicitly.
 
    The installer packages `legacy/` as inert rollback material and copies
    BIMRI's MIT notice to `BIMRI-LICENSE`. The target keeps its root `LICENSE`.
-6. Existing BIMRI v1-v4 memory migrates automatically and idempotently.
+6. Recognised legacy BIMRI v1-v4 formats migrate automatically and idempotently.
    Migration preserves exact source and backup bytes, records their hashes,
    and stops without overwriting ambiguous or malformed input. Inherited claim
    text may exceed 500 characters when the complete converted entry, including
@@ -140,9 +144,9 @@ two paths to its ignore rules explicitly.
 7. Run `<verified-python> bimri-engine.py doctor --read-only` from the updated
    target when you need to repeat the non-mutating audit. Use normal
    `doctor` only when repair-capable validation is intended, with one
-   exception: after updating a v5.1.x, v5.2.0, v5.2.1 or v5.2.2 store, run normal `doctor` once from
+   exception: after updating a v5.1.x, v5.2.0, v5.2.1, v5.2.2 or v5.2.3 store, run normal `doctor` once from
    the updated target. This full audit establishes the first checkpoint
-   under `5.2.3-authority-1`. Allow time for the populated store to be
+   under `5.2.4-authority-1`. Allow time for the populated store to be
    checked. If doctor reports an interrupted legacy operation, use its named
    run and recovery instruction under that run owner's authority.
 8. Confirm the installer wrote both local binding records above; never commit

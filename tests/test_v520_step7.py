@@ -61,7 +61,7 @@ PROPOSAL_RE = re.compile(r"\bR\d{6}-Q\d{3}\b")
 
 # D5.1 / section 05 1.3 line grammar.
 HEADER_RE = re.compile(
-    r"^BIMRI engine v5\.2\.3 \| memory format v5\.1\.0 \| "
+    r"^BIMRI engine v5\.2\.4 \| memory format v5\.1\.0 \| "
     r"state v(\d+\.\d+\.\d+) \| revision V(\d{6}) \| runs (\d+) \| "
     r"active (\d+)$"
 )
@@ -959,6 +959,21 @@ class V520Step7StatusTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(CHECKPOINT_PRIOR_POLICY, self.lines(result))
         self.assertNotIn(BANNER, result.stdout)
+
+    def test_status_preserves_prior_store_without_writer_directories(self):
+        # Cover the F4 layout guarantee even without a private store copy.
+        old = self.prior_engine()
+        run_id = self.start("prior", engine=old)
+        self.propose(run_id, "prior.key", "Prior value.", engine=old)
+        self.cli("sync", "--run", run_id, engine=old)
+        before = protected_tree_snapshot(self.root)
+        for name in ("saves", "saves/open", "saves/done", "settlements"):
+            self.assertNotIn(".bimri/" + name, before)
+        for flags in ((), ("--runs",), ("--held",)):
+            with self.subTest(flags=flags):
+                result = self.status(*flags, check=True)
+                self.assertIn(CHECKPOINT_PRIOR_POLICY, self.lines(result))
+                self.assertEqual(protected_tree_snapshot(self.root), before)
 
     def test_status_stale_witness_same_epoch_is_unproven_exit_0(self):
         # Section 05 1.4 item 3 (second half): a current-policy witness at

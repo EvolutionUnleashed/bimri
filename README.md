@@ -1,5 +1,7 @@
 # BIMRI: Persistent Memory for AI Agents
 
+Created and led by **[Stu Jordan](https://github.com/EvolutionUnleashed)** of Evolution Unleashed.
+
 **Multi-agent memory with local ownership and portability.**
 
 BIMRI is an open-source persistent AI memory system. Keep long-term project knowledge on your machine, carry it between your local agents, and let them build on the same decisions and context. Your investment in teaching an agent stays with you when you change tools.
@@ -120,4 +122,6 @@ Claude Code and OpenAI Codex use project instructions to work with BIMRI. Other 
 | Read the full memory rules | [Protocol](https://github.com/EvolutionUnleashed/bimri/blob/main/BIMRI-PROTOCOL.md) |
 | Review changes or report a problem | [Changelog](https://github.com/EvolutionUnleashed/bimri/blob/main/CHANGELOG.md) · [Issues](https://github.com/EvolutionUnleashed/bimri/issues) |
 
-Created by Stu Jordan. [AgentGuru](https://agentguru.ai) · [MIT license](https://github.com/EvolutionUnleashed/bimri/blob/main/LICENSE)
+Stu Jordan develops BIMRI with help from OpenAI Codex and Claude Code.
+
+[AgentGuru](https://agentguru.ai) · [MIT license](https://github.com/EvolutionUnleashed/bimri/blob/main/LICENSE)
