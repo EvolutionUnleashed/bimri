@@ -5,6 +5,17 @@ files are preserved under [`legacy/`](legacy/) and are not current installers.
 
 ## 5.2.4
 
+- Checking `status` on an intact 5.1 store leaves its directory layout
+  unchanged. Earlier versions created empty save and settlement folders.
+- A delayed creation can no longer reopen a subject closed since the
+  agent last checked it. `save` returns `stale`. A legacy run must sync
+  before proposing the creation or review the `subject-closed` hold if
+  it had already staged it.
+- If a new write blocker remains at the final check of a successful copy
+  audit, `doctor` and `doctor --read-only` return `SUPERSEDED` with exit
+  code 3. A completed concurrent save can still leave the copy valid.
+- The agent instructions explain how to retry a save that may have
+  committed before an error and how to preserve tags during an update.
 - Resolving a v5.0.x conflict after its value moves to cold storage now
   checks the original contested revision before writing. An interrupted
   choice can finish when the stored evidence establishes the same value

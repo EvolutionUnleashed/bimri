@@ -416,6 +416,15 @@ archive row is never sufficient. Unrelated-key commits MUST NOT make an
 unchanged cold subject appear absent or stale. A true same-key generation
 change still requires `sync` before a new proposal is created.
 
+When creating an absent key, preflight MUST check for a committed close of
+that key after the observed revision. Absence at both revisions alone cannot
+establish that the subject stayed absent. If the key was closed in between,
+`save` MUST return `stale` for both an old absence token and an old brief
+token. A legacy `propose` based on a run predating the close MUST require
+`sync`. Neither case creates an owner conflict. An observation at or after
+the close can support a deliberate `--new-subject` request under the normal
+authority rules. Changes to other keys MUST NOT invalidate that observation.
+
 An admitted proposal binds `base_revision` to that current accepted head and
 `base_hash` to the exact keyed line hash, or literal `absent`. It MAY also
 carry one backward-readable `preflight_receipt` containing the engine release
@@ -435,11 +444,14 @@ Every v5.1 proposal carries an explicit Boolean `new_subject`. A proposal based
 on cold-current memory additionally records `base_storage: cold` and binds the
 immutable cooling archive proposal and date. A held decision records exactly
 one of `classification-required`, `confirmed-user-authority-required`,
-`tier1-human-authority-required`, `capacity-residency-required`, or
-`owner-resolution-in-progress`. The final two may be assigned at apply time
-when pressure or an applying owner resolution appeared after preflight. Held
-decisions preserve the immutable intent, do not change current truth, do not
-reserve hot residency, and are not replayed as owner conflicts.
+`tier1-human-authority-required`, `capacity-residency-required`,
+`owner-resolution-in-progress` or `subject-closed`. Pressure or an applying
+owner resolution may require a hold after preflight. Only the application
+step may assign `subject-closed`. If a staged creation still targets an
+absent key but a committed close of that key intervened since its base
+revision, the engine MUST hold the creation instead of reopening the subject.
+Held decisions preserve the immutable intent, do not change current truth,
+do not reserve hot residency, and are not replayed as owner conflicts.
 
 An exact same-run retry for the same key and normalized caller-authored intent
 MUST return the existing proposal ID without changing any durable file. A
@@ -539,6 +551,18 @@ Finished save tickets stay in `.bimri/saves/done/` for seven days. `maintain`
 and a successful writable `doctor` copy older tickets into monthly receipts
 before removing the individual files. A retry prefers the individual ticket
 while both copies exist.
+
+An incomplete response, a `failed` message or exit code 2 alone cannot
+establish whether a save committed. An error can occur before the commit or
+after it, during checkpoint publication or output. For an uncertain result
+within the recognition window, the caller MUST check the error and retry
+with the original request ID, observation token and unchanged arguments
+once the reported problem is addressed. A recognised ID with different
+intent MUST be refused. Replaying a completed save reports its original
+outcome even if another writer has since changed or closed the key.
+If recognition is uncertain or has expired, inspect the current value and
+history before attempting the request again. A deliberate change based on
+a new observation requires a new request ID.
 
 All shared mutations MUST occur inside one short exclusive engine-lock
 section. A conforming commit performs these steps:
@@ -1068,8 +1092,13 @@ chats can start. Recent tickets keep the original result and token. A live
 unsealed authority transition marker MUST block `doctor` from reporting
 `PASSED`, while unsealed interrupted transition markers with no `applying` or
 `failed` records or head movement MAY be withdrawn cleanly during recovery.
-A positive copy does not become the
-live checkpoint. `doctor --live` explicitly takes the full audit under lock.
+Before reporting a successful copy audit, both default and read-only
+`doctor` MUST recheck for a live blocker under the store lock. If a new
+transition marker or recovery block is present at that check, the command
+MUST return `SUPERSEDED` with exit code 3 without recording a passing
+verdict. A completed concurrent write alone still permits a pass for the
+captured revision. A positive copy does not become the live checkpoint.
+`doctor --live` explicitly takes the full audit under lock.
 For a cold checkpoint rebuild, the engine may verify private bytes while
 other chats read. Before publishing, it MUST compare the complete named input
 set and contents to the live store, check for an intervening cooperating writer,

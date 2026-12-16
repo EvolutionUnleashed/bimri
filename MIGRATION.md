@@ -54,6 +54,20 @@ An existing staged legacy proposal remains pending until its owner authorises
 its disposition. Preview legacy cleanup before using it. Tier 1 stays in the
 brief until the owner changes or retires an entry.
 
+Check any saved commands or scripts before resuming work.
+
+- On updates, omit `--tags` to keep existing tags. Since 5.2.3, passing
+  `--tags ""` to `save` clears them. Remove empty defaults from older
+  adapters unless you intend to clear the tags.
+- Keep each save command until you know its outcome. A `failed` message,
+  exit code 2 or lost output can follow a committed save. Check the error
+  and retry a recent request with its original ID, observation token and
+  unchanged arguments. If the request may fall outside the
+  [recognition window](BIMRI-PROTOCOL.md#8-commit-protocol), inspect
+  the current value and history before retrying it.
+- If a creation returns `stale` for an absent key, inspect its history.
+  A close since your observation prevents an old request from reopening it.
+
 ## Earlier migration history
 
 Engine v5.1.2 uses authority format v5.1.0 while retaining the readable v5.0.2

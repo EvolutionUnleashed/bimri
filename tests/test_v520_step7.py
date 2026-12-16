@@ -960,6 +960,21 @@ class V520Step7StatusTest(unittest.TestCase):
         self.assertIn(CHECKPOINT_PRIOR_POLICY, self.lines(result))
         self.assertNotIn(BANNER, result.stdout)
 
+    def test_status_preserves_prior_store_without_writer_directories(self):
+        # Cover the F4 layout guarantee even without a private store copy.
+        old = self.prior_engine()
+        run_id = self.start("prior", engine=old)
+        self.propose(run_id, "prior.key", "Prior value.", engine=old)
+        self.cli("sync", "--run", run_id, engine=old)
+        before = protected_tree_snapshot(self.root)
+        for name in ("saves", "saves/open", "saves/done", "settlements"):
+            self.assertNotIn(".bimri/" + name, before)
+        for flags in ((), ("--runs",), ("--held",)):
+            with self.subTest(flags=flags):
+                result = self.status(*flags, check=True)
+                self.assertIn(CHECKPOINT_PRIOR_POLICY, self.lines(result))
+                self.assertEqual(protected_tree_snapshot(self.root), before)
+
     def test_status_stale_witness_same_epoch_is_unproven_exit_0(self):
         # Section 05 1.4 item 3 (second half): a current-policy witness at
         # the state's epoch that no longer matches state -> unproven, exit 0.

@@ -286,6 +286,10 @@ HOLD_REASONS = {
     "owner-resolution-in-progress",
 }
 HOLD_MESSAGES = {
+    "subject-closed": (
+        "This subject was closed after the proposal was staged. Check the "
+        "closure before deliberately creating it again from a fresh observation."
+    ),
     "classification-required": (
         "No exact current key matched. Search and reuse the intended key, or "
         "resubmit with --new-subject if this is genuinely new."
@@ -9568,6 +9572,13 @@ def write_audit_verdict(
     failure to write it never changes the audit's outcome.
     """
     try:
+        # A live governance check can finish before doctor has classified
+        # an interrupted operation. Do not publish its provisional success
+        # over the last completed audit while recovery is still pending.
+        if status == "passed" and (
+            os.path.lexists(paths.audit_transition) or os.path.lexists(paths.audit_blocked)
+        ):
+            return None
         if state is not None:
             head_revision = state.get("head_revision")
             head_hash = state.get("head_hash")
@@ -11669,6 +11680,41 @@ def owner_resolution_in_progress(paths, state, key):
     return checkpoint_owner_resolution(paths, state, key, facts)
 
 
+def absence_changed_since(paths, state, key, revision):
+    """An absent key may have been created and closed between two reads.
+
+    Only call when the key is currently absent, including cold storage.
+    The newest accepted writer then proves a closure, even after the save
+    receipt expires. Held, contested and unrelated writes do not count.
+    """
+    if revision >= state["head_revision"]:
+        return False
+    facts = checkpoint_facts(paths, state)
+    if facts is not None:
+        writer = facts["writers_by_key"].get(key)
+        return writer is not None and writer["revision"] > revision
+    return any(
+        committed > revision
+        for committed, _, _, _ in accepted_writers_for_key(
+            paths, state, key, state["head_revision"]
+        )
+    )
+
+
+def staged_creation_was_closed(paths, state, proposal, revision):
+    """Verify the hold against the key at sync, even after a later reopening."""
+    if (
+        proposal["operation"] != "set" or proposal["base_hash"] != "absent"
+        or proposal["base_revision"] >= revision
+    ):
+        return False
+    writers = accepted_writers_for_key(paths, state, proposal["key"], revision)
+    if not writers:
+        return False
+    committed, _, _, writer = max(writers)
+    return committed > proposal["base_revision"] and writer["operation"] == "close"
+
+
 def preflight_proposal(paths, state, run_meta, proposal):
     """Validate a complete proposal before its first durable write."""
     duplicate = _same_run_proposal_preflight(
@@ -11679,7 +11725,10 @@ def preflight_proposal(paths, state, run_meta, proposal):
     head_content, head_hash, head_entries = load_preflight_head(paths, state)
     live = find_current_entry(head_entries, state, proposal["key"])
     live_hash = line_hash(live["raw"]) if live else "absent"
-    if proposal["base_hash"] != live_hash:
+    if proposal["base_hash"] != live_hash or (
+        live is None and proposal.get("new_subject")
+        and absence_changed_since(paths, state, proposal["key"], proposal["base_revision"])
+    ):
         if proposal["operation"] == "set" and proposal_equivalent(proposal, live):
             raise BimriError(
                 f"{proposal['key']} already has the requested value; sync "
@@ -12174,7 +12223,9 @@ def validate_decision(decision, proposal_id):
                         "noop effect archive date is invalid."
                     ) from exc
     if outcome == "held":
-        if decision.get("reason") not in HOLD_REASONS:
+        # subject-closed is an apply-time disposition only, never a reason
+        # the author of an immutable proposal can supply.
+        if decision.get("reason") not in HOLD_REASONS | {"subject-closed"}:
             raise BimriError("held decision reason is invalid.")
     if outcome == "abandoned":
         # D2.6: an owner-word close without effect. Final, effect-free and
@@ -12872,6 +12923,11 @@ def validate_decision_effect(paths, state, decision):
         proposal_reason = proposal.get("hold_reason")
         if not (
             recorded_reason == proposal_reason
+            or (
+                recorded_reason == "subject-closed"
+                and proposal_reason is None
+                and staged_creation_was_closed(paths, state, proposal, decision_revision)
+            )
             or (
                 recorded_reason in {
                     "capacity-residency-required",
@@ -13888,6 +13944,15 @@ def apply_proposal(
         and owner_resolution_in_progress(paths, state, proposal["key"])
     ):
         runtime_hold_reason = "owner-resolution-in-progress"
+    if (
+        runtime_hold_reason is None and not force and current is None
+        and proposal["operation"] == "set"
+        and proposal["base_hash"] == "absent"
+        and absence_changed_since(paths, state, proposal["key"], proposal["base_revision"])
+    ):
+        # A legacy proposal can wait through an entire create/close cycle
+        # before sync. Preserve it without reopening the key or blocking sync.
+        runtime_hold_reason = "subject-closed"
     if runtime_hold_reason is not None:
         decision = write_decision(
             paths,
@@ -17188,6 +17253,11 @@ def preflight_save(paths, state, intent, observed, plan):
                 verdict = "stale"
     elif observed["key_hash"] != live_hash:
         verdict = "stale"
+    if (
+        verdict == "proceed" and live is None and intent["new_subject"]
+        and absence_changed_since(paths, state, key, observed["revision"])
+    ):
+        verdict = "stale"
     proposal = build_save_proposal(
         paths, state, intent, live, plan, head_entries,
         defer_new_subject=True,
@@ -17201,10 +17271,10 @@ def preflight_save(paths, state, intent, observed, plan):
         and proposal_equivalent(proposal, live)
     ):
         return "unchanged", {"token": current}
-    if intent["new_subject"] and live is not None:
-        raise BimriError(f"{key} already exists; omit --new-subject to update it.")
     if verdict == "stale":
         return "stale", {"token": current}
+    if intent["new_subject"] and live is not None:
+        raise BimriError(f"{key} already exists; omit --new-subject to update it.")
     proposal = bind_preflight_proposal(
         paths, state, proposal, live, live_hash, head_content, head_hash
     )
@@ -23097,8 +23167,14 @@ def cmd_status(paths, runs=False, held=False):
     reconcile left); a missing or prior-policy checkpoint is reported with
     ``run doctor`` and exit 0 (D5.2). Status never seeds a checkpoint.
     """
-    with engine_lock(paths, checkpoint_probe=True):
-        state = load_or_initialize(paths, audit_when_cold=False)
+    # Like the read brief, keep a 5.1 store's original directory layout.
+    # Bootstrap and a missing lock still need the normal lifecycle path.
+    existing = paths.state.is_file() and paths.lock.is_file()
+    lock = existing_store_lock(paths) if existing else engine_lock(paths, checkpoint_probe=True)
+    with lock:
+        state = load_or_initialize(
+            paths, audit_when_cold=False, defer_write_dirs=existing,
+        )
         sync_error = None
         if not getattr(paths, "wedged_save", None):
             # A wedged save keeps its marker: nothing is published around it.
@@ -24904,7 +24980,7 @@ def audit_copy_confirmable_findings(governance_issues):
 
 
 def doctor_compact_in_batches(paths):
-    """Compact between captures or after the verdict, outside the audit lock.
+    """Compact between captures or before the verdict, outside the audit lock.
 
     Only names cross lock boundaries. Each batch checks the live tickets
     again and holds one lock from validation through receipt fsync and
@@ -25070,6 +25146,23 @@ def cmd_doctor(paths, read_only=False, live=False, budget_ms=None):
     return doctor_writable(paths, live, budget_ms)
 
 
+def doctor_copy_superseded(paths, label, reviewed_marker=None):
+    """Check live recovery barriers under the lock at the point of success.
+
+    A completed concurrent write still permits an as-of verdict. Only a
+    read-only audit may have already examined a recoverable marker, and its
+    warning covers just those exact bytes, never a later operation.
+    """
+    if load_audit_blocked_issues(paths):
+        reason = "the live checkpoint is blocked"
+    elif _file_sha256_or_none(paths.audit_transition) not in (None, reviewed_marker):
+        reason = "a live operation was left unfinished"
+    else:
+        return False
+    print(f"{label}: SUPERSEDED ({reason} during the audit; run doctor again)")
+    return True
+
+
 def doctor_read_only(paths, budget_ms):
     """Copy audit under existing_store_lock; writes nothing anywhere.
 
@@ -25114,6 +25207,10 @@ def doctor_read_only(paths, budget_ms):
     if any(line.startswith("unfinished applying decision ") for line in warnings):
         _print_lines(f"{label}: COMPLETION REQUIRED", warnings)
         return 1
+    with existing_store_lock(paths):
+        reviewed_marker = pending.small_sha256.get(".bimri/audit-transition.json")
+        if doctor_copy_superseded(paths, label, reviewed_marker):
+            return 3
     _print_lines(
         f"{label}: PASSED as of V{receipt['head_revision']:06d} epoch "
         f"{receipt['audit_epoch']} (copy captured in "
@@ -25277,7 +25374,12 @@ def doctor_copy_positive(paths, receipt, warnings, index_text, copy_manifest,
     """Section 05 3.4: a passing copy writes a copy verdict, never a witness."""
     warnings = list(warnings)
     drift_witness, drift_delta = drift
+    # A writer can stop between cleanup batches. Finish that work before
+    # checking live barriers and publishing the verdict under one lock.
+    _, compact_notices = doctor_compact_in_batches(paths)
     with engine_lock(paths):
+        if doctor_copy_superseded(paths, "BIMRI doctor"):
+            return 3
         unchanged = audit_copy_live_state_and_hot_match(paths, receipt)
         write_audit_verdict(
             paths,
@@ -25314,12 +25416,10 @@ def doctor_copy_positive(paths, receipt, warnings, index_text, copy_manifest,
         # A passing copy cannot certify the live inventory. Only remove
         # abandoned scratch files while its state still matches, and leave
         # the last audited witness intact.
-        if (unchanged and not load_audit_blocked_issues(paths)
-                and not os.path.lexists(paths.audit_transition)):
+        if unchanged:
             cleaned = clean_safe_temp_litter(paths)
             if cleaned:
                 warnings = _filter_cleaned_temp_warnings(warnings, cleaned)
-    _, compact_notices = doctor_compact_in_batches(paths)
     warnings.extend(compact_notices)
     _print_lines(
         f"BIMRI doctor: PASSED as of V{receipt['head_revision']:06d} epoch "
