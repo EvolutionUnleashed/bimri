@@ -150,7 +150,9 @@ The engine cannot import CW3 automatically. See the
    checked. If doctor reports an interrupted legacy operation, use its named
    run and recovery instruction under that run owner's authority.
 8. Confirm the installer wrote both local binding records above; never commit
-   them.
+   them. Add `bimri.md` and `.bimri/` to `.gitignore`. They hold everything your
+   agents remember. Never publish the project folder itself as a website. Publish
+   only the folder your pages are in.
 9. Report only:
    - BIMRI engine release, authority-format version, and hot-grammar version;
    - the verified absolute Python executable;
