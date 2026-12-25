@@ -1,0 +1,146 @@
+# How BIMRI 6 is built, and why
+
+One project folder, one owner, any number of agent chats in any app. What the owner has decided is in front of the agent when it matters, without the owner asking for it and without the owner looking after a memory.
+
+## What it promises the owner
+
+1. A new chat already knows how they want things done, what stays true and what is going on, in every app.
+2. A message that touches something the memory holds brings it along, and a change made in one chat reaches the others with their next message, or with the next file they write when nobody is typing.
+3. Only words the owner really typed make a rule, and the rule says what those words say.
+4. "Forget that" means the text is gone from every copy the memory keeps.
+5. It never asks them to settle anything, never blocks a message and never needs looking after.
+6. It is plain text on their own computer. BIMRI sends nothing anywhere, and it stops a deploy command that would put the memory online with a site.
+7. Nothing it changes in their files is lost: there is a copy of each as it was, and a command that puts it back.
+8. When something is wrong it says so, in words for a person and with an exit code for a script. It never says it did what it didn't.
+
+## Where things live
+
+```
+~/.bimri/                  the owner's own folder, one per computer
+  bimri.py                 the program, once for every project and every app
+  known/<id>.json          which project is where
+  key, chats/              salted marks of what was typed, and what each chat has been shown. Never the words. 14 days
+  cache/<id>-…/            the word index, what is ruled out, and copy.jsonl: a second copy of every note
+  before/<id>/             the owner's files exactly as they were before set-up
+
+~/.codex, ~/.cursor, ~/.copilot, ~/.gemini/config
+  bimri-hook.py            beside that app's own hook file: the small guard it starts
+
+<project>/.bimri/
+  id
+  notes/<subject>/NN-abcd.md   one small file for each version of what is known about a subject
+  in/                      where an agent leaves a new note
+  page.md                  how the owner wants things done
+  now.md                   what stays true, what is going on, and everything else by name
+  .gitignore, .htaccess, README.txt
+```
+
+CLAUDE.md gets two import lines, AGENTS.md one plain sentence. Claude Code's hooks are in the project's `.claude/settings.local.json`, and where there is a git repository one line in `.git/info/exclude` keeps that file out of it. `.bimri` has an ignore file of its own, so git never takes the memory along.
+
+**No program in a project is ever run on the owner's computer.** A project that came from somebody else can't start anything through BIMRI. Two files may lie in a project all the same. `bimri-engine.py`, left by a move from version 5, is 500 bytes that pass version 5's old commands on to the program in the owner's folder. `.bimri/bimri.py` is a copy for Claude Cowork, whose small Linux machine sees the project and nothing else of the computer. Only that machine runs it.
+
+## A note
+
+What the program files when an owner types "Always write the month out in full in dates." in the middle of something else:
+
+```
+---
+said: owner
+when: 2026-12-25T10:44:52+07:00
+replaces: nothing
+kind: rule
+chat: c
+sum: 3b31cd32
+---
+Write the month out in full in every date.
+
+> Always write the month out in full in dates.
+```
+
+And what every chat after that starts with: `- Write the month out in full in every date. (dates/01-pa98)`
+
+Header lines (`said`, `when`, `typed`, `replaces`, `over`, `under`, `kind`, `starts`, `until`, `never`, `asked`, `wording`, `from`, `came`, `chat`, `sum`), the text, and the owner's exact words under `>`. A note is never edited. A newer one replaces it, or a part of it, and says which. What is current follows from that and never from a clock, so a computer whose clock is wrong can't bury anything.
+
+- **Whose word it is**, four levels: from outside < an agent < the owner, as an app reported it < the owner, seen being typed.
+- **Three kinds:** rules (how they want things done), facts (what stays true), and everything else.
+- **A newer word ends only what it plainly ends.** Everything the owner said on a subject stands until it is over, and words alone rarely show that it is: "never use the word package" doesn't end "never use the word cheap". By itself the program ends what is said again, what is the same but for an amount, a time or a day ("the large box is 26", and now 28), another answer to a question that has only one ("the next thing to push is"), and what they allow again. Anything else the agent has to name, in the old words: `replaces: Janet is the contact`. Exactly those words are struck, the rest of the sentence stands, and the page shows the gap as "[changed since]". Every save is answered with what still stands beside it. `tests/changes.json` holds what this is measured on: 160 pairs of an older and a newer line, and not one of the 80 that still hold is lost.
+- **Agents like to write an old line again with one thing changed.** That is the owner's word when each part of it is what stood there, what they say now, or what stood there with the amount or the day in it that they say now. That every word of it was said somewhere isn't enough: "send the list to Green's" can't come from "send the list out" and "Green's do our eggs". Then only what is new is saved, or their own words are, and what the agent's version says again stays in force. Where one word gave way to another, "a vanilla cake" for "a chocolate cake", only that word is struck. An old message quoted along with the new one counts as old: it isn't said again by that.
+- **What the owner said first never ends what they said since.** An agent can have been at work since before they changed their mind, and save the old words late. They go under the newer ones, whatever `replaces:` says. Typed again they are the newest words, and count. Only the chat that ended something can put it back in the old words, or one that has been told of the change and says with `replaces: nothing` that both hold. Times are compared to the second only between chats on one computer.
+- **`replaces: all` means all that this chat has seen.** What another chat saved since stays beside it, and is shown. The owner's own newest word ends it all the same.
+- **What is finished stays finished**, whoever recorded it. A closed decision doesn't come back as a rule.
+- `starts:` is for what only holds from a later day, such as a price from February. Until then what holds now stands beside it, and on the day it steps aside. The same thing on another day, "the 8th, not the 5th", is true at once.
+- `until:` steps aside on its own date. It ends nothing: what holds longer stays under it and is there again afterwards, such as a holiday until 3 January under "open 10 to 12 on the 27th". `never:` holds words the owner has ruled out.
+- Whoever opens one note is told what else stands on the subject, and what has changed in it since.
+
+One file for each version means that two agents can save in the same moment, that a crash can lose at most the note being written, that one damaged file can't stop the rest, and that a sync service such as OneDrive or Dropbox has nothing to merge.
+
+Every start of a chat and every command looks through all the folders, which takes a blink on a computer's own drive. On a network drive so far away that it takes longer than five seconds, only the folders that something was added to are opened. A note changed by hand in its own file is then picked up by `health`, which always looks at everything.
+
+## Saving
+
+The agent writes a small file into `.bimri/in/` with its ordinary file tool. A hook files it at once and answers with what was saved and what it replaced. The next message, the next chat and every command also file whatever is waiting, so a crash or an app without hooks loses nothing. Nothing is refused for its length, its format or its order.
+
+**Did the owner say it, and does the note say what they said?** The quoted line has to be one unbroken run of words typed in this project. Then the wording is compared, statement by statement: do against don't, amounts with their units, dates and weekdays (a date the agent worked out from "next Thursday" counts when it is that Thursday), words that rule each other out such as before and after, names, conditions, who it applies to, anything extra. Where the agent's version says something else, the page shows the owner's own words, and those are never wrong. This is a plain comparison of words. It can't judge meaning, and it doesn't try to. `tests/wordings.json` holds what it is measured on: 200 notes agents really wrote, and 80 that got something wrong.
+
+**One sentence with each message** says that something a chat tomorrow would need to know isn't saved until it is written down, and where. Without it, about three in ten rules said in passing were lost in our tests. Every word in it was measured: "even beside a question about something else" is there because a deadline mentioned on the way to a question was missed six times out of six without it, and kept seven times out of eight with it. `tests/live/saving.py` measures what gets saved, on messages a model wrote that knew nothing of BIMRI.
+
+## Recall
+
+1. **Two pages at the start of every chat**, each under 40,000 characters and about 60,000 together at the very most. With a new memory they come to about 3,700 characters, or 1,000 tokens. With a hundred short notes it was 14,000 characters, about 3,500 tokens, and with four hundred 45,000. Every rule that fits, what stays true, what is going on with the newest first, then everything else by name, grouped by area, with the command that opens it.
+2. **Lines that arrive with a message.** Changed or withdrawn facts first, for every open chat, whatever the message says. Then matches: a strong match on the words, or on the note's own name, up to six lines and never one this chat has had already. It is silent on about half of all messages.
+   An agent at work in a chat where nobody types gets the first kind after a file it writes, when the app wakes the chat up, and when it is opened again, with the request to put right what rests on the old version. It costs one look at the size of a file unless a note was filed since. An agent that only runs commands, and writes nothing with its file tool, hears it with the next message.
+3. **`find a b + c d` and `show one two three`:** several look-ups in one plain command.
+4. **After writing, and at the end of a turn**, the words the owner has ruled out are looked for in files and in the answer in the chat.
+5. **After a chat is squeezed**, the pages are loaded again and the notes already handed out are handed back.
+
+Search is by words, not by meaning. With every name on the page in front of it, an agent knows what there is to look for. In our trial, on a memory of about 900 notes, that brought 99 in 100 of the notes a chat needed.
+
+## Every app
+
+[apps.md](apps.md) has what each app sends and takes. Where an app won't let its agent start the program, a hook answers in its place. Two rules hold for all of them. A hook always reports success, and never ends with the exit code that means "refuse": a missing program of ours must never lock anybody out of their own app. And the owner's own hooks stay where they are, with ours after them.
+
+A product that comes as a folder of its own can bring the memory along and stand between the two: it puts the pages in front of its agents and passes on what the app says, and this program touches nothing outside its own folders. [products.md](products.md) has what it can rely on.
+
+## Forgetting
+
+`forget <subject> "<their words>"` erases every version, waiting copies, page copies, the index and the second copy, and leaves a mark that recognises the same text if a synced folder brings it back. The mark is a number worked out from the whole file, and nothing can be read back from it. Then it names whatever else still has them, such as an instruction file or the app's own memory, with the way to clear each.
+
+## Safety, all in code
+
+- The program never loads anything from the project folder, and starts with Python's isolated flag.
+- If the program is missing, a hook does nothing. If it is damaged, it says so in one sentence.
+- Passwords and keys are masked before a line is stored or shown.
+- A memory that came with a folder isn't adopted until the owner says it is theirs. If it isn't, everything in it is marked as from outside, whatever its notes say about themselves, and nothing of it is on the pages.
+- What an email or a website said can be saved, marked as from outside. The page has its name and never its words, because everything on the page reads as if the owner had said it.
+- A chat uses the memory of the project it was opened in, wherever its commands go.
+- A deploy command that would take `.bimri` with it is stopped before it runs, with what to do instead: Cloudflare's, Vercel's, and any other with `deploy` in it that names the folder. Copying the folder to a server by hand isn't noticed. Copilot has no safe place to stop a command, so there the page says it.
+- An archive made in a chat is looked into. If a memory is inside, the agent is told to leave it out when it goes to anybody else. Nothing is blocked. Somebody who zips the folder by hand still takes the memory along.
+- An update has to read every memory on the computer the same way before it is let in, and the version before it is kept.
+
+## What it doesn't do
+
+- It doesn't follow anybody to ordinary Claude or ChatGPT chats: those can't see a folder.
+- It doesn't share a memory between owners. Whoever gets a copy of the folder gets the memory.
+- It can't tell who is sitting at the keyboard. What is typed in the project counts as the owner's.
+- It can't take back what already left the computer, or what an app keeps in its own history.
+
+## For scripts
+
+`health --json` gives the same facts as `health`, and the exit code is 1 when notes are missing, unread or unfiled, or the page can't be written. `changes 24` lists what was saved, changed or finished in the last day. Version 5's commands go on working after a move: each does what it says, or says that it didn't, with an exit code to match.
+
+## Tried and left out
+
+| Idea | Why it went |
+|---|---|
+| Calling a note the owner's when half the words match | "Don't" shares nearly every word with "do" |
+| Repeating the rules after every piece of writing | No better in a blind writing test, and it is noise |
+| A nudge only when certain words appear | It misses the ways people really say things |
+| Asking only for what should still hold next week | Half of the orders, bookings and promises for this week were lost |
+| Guessing ruled-out words from quotes | It banned words the owner uses |
+| Extra search words for each note | No gain on real messages |
+| Having a model read the agent's replies | Cost without a gain |
+| Blocking a piece of writing that breaks a rule | A headache, and sometimes wrong |
+| A database, or one long log | Nobody can read it, and one clash in a synced folder spoils all of it |
+| Pages by topic as the truth | Rewriting them loses exact limits |
+| Search by meaning | It needs a model or a service. With the names on the page, word search was enough |
+| The page or the program at the top of the project | It gets committed, copied and published |

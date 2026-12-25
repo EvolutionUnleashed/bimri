@@ -1,0 +1,1126 @@
+{
+ "on": "2026-12-24",
+ "what": "An older and a newer line on one subject, all made up, with what the older one is once the newer one is said: over, stands, or either.",
+ "pairs": [
+  {
+   "about": "bakery.sourdough-price",
+   "old": "A large sourdough costs £4.80 and a small one £3.20.",
+   "new": "The large sourdough is £5.20 from January.",
+   "said": "putting the big sourdough up to 5.20 in january",
+   "old_is": "stands"
+  },
+  {
+   "about": "shop.hours",
+   "old": "The shop opens 8am to 4pm Tuesday to Saturday.",
+   "new": "The shop opens Tuesday to Saturday, 7.30am to 4pm.",
+   "said": "we're doing 7.30 starts now, same days",
+   "old_is": "over"
+  },
+  {
+   "about": "okafor-cake",
+   "old": "Mrs Okafor ordered a two-tier lemon cake for 12 December, collection at 10am.",
+   "new": "Mrs Okafor's cake collection is at 2pm.",
+   "said": "mrs okafor cant do the morning, she'll pick up at 2",
+   "old_is": "over"
+  },
+  {
+   "about": "bakery.allergens",
+   "old": "The flapjacks are made on the same bench as the walnut loaf, so they carry a nut warning.",
+   "new": "The brownies also need a sesame warning because of the new tahini swirl.",
+   "said": "oh and the brownies have tahini in them now so sesame warning on those too",
+   "old_is": "stands"
+  },
+  {
+   "about": "bakery.saturday-help",
+   "old": "Priya works Saturdays on the counter.",
+   "new": "Tom covers the counter on Saturday 19 December only, while Priya is at a wedding.",
+   "said": "priya's at a wedding on the 19th so tom's doing the counter just that day",
+   "old_is": "stands"
+  },
+  {
+   "about": "flour.supplier",
+   "old": "Flour is ordered from Millbrook every Monday.",
+   "new": "Flour now comes from Hadley's Mill; the Millbrook account is closed.",
+   "said": "we've dumped millbrook, its hadleys for flour",
+   "old_is": "over"
+  },
+  {
+   "about": "gift-box.price",
+   "old": "The festive gift box is £18 and includes mince pies, shortbread and a jar of jam.",
+   "new": "The festive gift box no longer includes the jam.",
+   "said": "no jam in the gift boxes any more, ran out",
+   "old_is": "either"
+  },
+  {
+   "about": "bakery.deliveries",
+   "old": "Never deliver on Sundays.",
+   "new": "Never deliver beyond the ring road.",
+   "said": "and no deliveries past the ring road, ever",
+   "old_is": "stands"
+  },
+  {
+   "about": "bakery.deposit",
+   "old": "Celebration cakes need a 50% deposit when ordered.",
+   "new": "Celebration cakes are paid in full at the time of ordering.",
+   "said": "from now people pay the whole lot up front for celebration cakes",
+   "old_is": "over"
+  },
+  {
+   "about": "plumbing.callout",
+   "old": "The call-out fee is £60 on weekdays and £90 at weekends.",
+   "new": "Weekend call-outs are £110.",
+   "said": "weekends are 110 now",
+   "old_is": "over"
+  },
+  {
+   "about": "plumbing.callout-evening",
+   "old": "The weekday call-out fee is £60.",
+   "new": "Evening call-outs after 6pm are £80.",
+   "said": "if its after 6 i'm charging 80",
+   "old_is": "either"
+  },
+  {
+   "about": "hargreaves.boiler",
+   "old": "Mr Hargreaves' boiler service is booked for 8 January at 9am.",
+   "new": "Mr Hargreaves has cancelled the boiler service.",
+   "said": "hargreaves cancelled",
+   "old_is": "over"
+  },
+  {
+   "about": "hargreaves.access",
+   "old": "Mr Hargreaves leaves the side gate unlocked for visits.",
+   "new": "Mr Hargreaves has a dog that needs to be shut in before anyone enters, so ring first.",
+   "said": "ring hargreaves before going in, he's got a dog",
+   "old_is": "stands"
+  },
+  {
+   "about": "plumbing.van",
+   "old": "The van goes in for its MOT on 14 January.",
+   "new": "The van's MOT is on 21 January.",
+   "said": "garage moved the mot to the 21st",
+   "old_is": "over"
+  },
+  {
+   "about": "plumbing.apprentice",
+   "old": "Kieran is at college on Mondays and Tuesdays.",
+   "new": "Kieran's college day from February is Wednesday only.",
+   "said": "from feb kieran just does wednesdays at college",
+   "old_is": "stands"
+  },
+  {
+   "about": "patel.bathroom",
+   "old": "The Patels want the bathroom refit to start on 11 January, with a walk-in shower and no bath.",
+   "new": "The Patels have decided to keep a bath, fitted with a shower over it.",
+   "said": "patels changed their mind, they want a bath after all with shower over",
+   "old_is": "over"
+  },
+  {
+   "about": "plumbing.parts",
+   "old": "Order radiator valves from Plumbase because they give trade discount.",
+   "new": "Order copper pipe from Wolseley.",
+   "said": "get the copper from wolseley",
+   "old_is": "stands"
+  },
+  {
+   "about": "plumbing.invoices",
+   "old": "Invoices are due within 14 days.",
+   "new": "Invoices for the housing association are due within 30 days.",
+   "said": "the housing association get 30 days, they insisted",
+   "old_is": "stands"
+  },
+  {
+   "about": "plumbing.quotes",
+   "old": "Quotes are valid for 30 days.",
+   "new": "Quotes are good for two weeks.",
+   "said": "copper prices are all over so quotes only hold 2 weeks",
+   "old_is": "over"
+  },
+  {
+   "about": "consulting.day-rate",
+   "old": "The day rate is £650 and half days are £375.",
+   "new": "Charities get a day rate of £500.",
+   "said": "i'll do 500 a day for charities",
+   "old_is": "stands"
+  },
+  {
+   "about": "nordvik.workshop",
+   "old": "The Nordvik workshop is on 3 February in Leeds with Dana co-facilitating.",
+   "new": "Sam is co-facilitating the Nordvik workshop.",
+   "said": "dana can't, sam's running it with me",
+   "old_is": "over"
+  },
+  {
+   "about": "nordvik.report",
+   "old": "The Nordvik report is due 29 January and goes to Helle for sign-off.",
+   "new": "The Nordvik report should include an appendix of interview quotes.",
+   "said": "helle wants the interview quotes stuck in an appendix",
+   "old_is": "stands"
+  },
+  {
+   "about": "consulting.proposal",
+   "old": "We are waiting to hear back on the Carrow Council proposal.",
+   "new": "Carrow Council have accepted the proposal.",
+   "said": "carrow said yes!",
+   "old_is": "over"
+  },
+  {
+   "about": "consulting.travel",
+   "old": "Travel is billed at cost, standard class only.",
+   "new": "Overnight stays are capped at £120 a night.",
+   "said": "hotels max 120 a night",
+   "old_is": "stands"
+  },
+  {
+   "about": "consulting.fridays",
+   "old": "No client calls on Fridays.",
+   "new": "Client calls are fine on Friday mornings from January.",
+   "said": "from january i'll take calls friday mornings",
+   "old_is": "either"
+  },
+  {
+   "about": "reports.style",
+   "old": "Reports use British spelling, numbered headings and no footnotes.",
+   "new": "Footnotes are fine in reports now.",
+   "said": "actually footnotes are ok",
+   "old_is": "over"
+  },
+  {
+   "about": "reports.wording",
+   "old": "Never use the word 'synergy' in client documents.",
+   "new": "Don't call staff 'resources' in client documents.",
+   "said": "also stop me calling people resources",
+   "old_is": "stands"
+  },
+  {
+   "about": "helle.contact",
+   "old": "Helle prefers email to phone and doesn't work Wednesdays.",
+   "new": "Helle can be texted if something is urgent.",
+   "said": "helle says text her if its urgent",
+   "old_is": "stands"
+  },
+  {
+   "about": "office.address",
+   "old": "The office is at 14 Quay Street, second floor.",
+   "new": "The office is at 3 Bell Yard from 1 February.",
+   "said": "we move to 3 bell yard on 1st feb",
+   "old_is": "either"
+  },
+  {
+   "about": "class.homework",
+   "old": "Year 9 homework is set on Mondays and due the following Monday.",
+   "new": "Year 9 homework is due on Fridays of the same week.",
+   "said": "year 9 hand in friday now, same week",
+   "old_is": "over"
+  },
+  {
+   "about": "class.seating",
+   "old": "Jayden sits at the front because of his eyesight.",
+   "new": "Amira also needs to sit at the front because of her hearing.",
+   "said": "amira needs the front too, hearing",
+   "old_is": "stands"
+  },
+  {
+   "about": "trip.museum",
+   "old": "The Year 8 museum trip is on 22 January and costs £12 per pupil.",
+   "new": "The museum trip is now free because the PTA is covering it.",
+   "said": "PTA are paying for the museum trip",
+   "old_is": "over"
+  },
+  {
+   "about": "trip.museum-helpers",
+   "old": "Mr Lowe and Ms Grant are the staff on the museum trip.",
+   "new": "Mrs Dunne is coming on the museum trip as well.",
+   "said": "dunne's coming along too",
+   "old_is": "stands"
+  },
+  {
+   "about": "parents-evening",
+   "old": "Parents' evening is on 4 February in the main hall from 5 to 7pm.",
+   "new": "Parents' evening has moved online; the date and time are unchanged.",
+   "said": "parents eve is going online, same date and time",
+   "old_is": "over"
+  },
+  {
+   "about": "class.phones",
+   "old": "Phones are not allowed in lessons.",
+   "new": "Sixth formers may use phones in the study room.",
+   "said": "sixth form can have phones in the study room",
+   "old_is": "stands"
+  },
+  {
+   "about": "marking.colour",
+   "old": "Mark in green pen.",
+   "new": "Marking is done in purple pen from this term.",
+   "said": "school's switched us to purple",
+   "old_is": "over"
+  },
+  {
+   "about": "lunch.duty",
+   "old": "I have lunch duty on Tuesdays and Thursdays.",
+   "new": "I've swapped my Thursday lunch duty for Friday.",
+   "said": "swapped thursday duty for friday with ken",
+   "old_is": "over"
+  },
+  {
+   "about": "mock.exams",
+   "old": "The Year 11 maths mock is on 7 January and the English mock on 9 January.",
+   "new": "The science mock is on 12 January.",
+   "said": "science mock is the 12th",
+   "old_is": "stands"
+  },
+  {
+   "about": "leo.allergies",
+   "old": "Leo is allergic to peanuts and carries an EpiPen.",
+   "new": "Leo is also allergic to kiwi.",
+   "said": "turns out leo reacts to kiwi as well",
+   "old_is": "stands"
+  },
+  {
+   "about": "leo.egg",
+   "old": "Leo can't have egg in any form.",
+   "new": "Leo can now eat egg that is baked into cakes, though not on its own.",
+   "said": "allergy clinic says baked egg is fine now, not scrambled etc",
+   "old_is": "over"
+  },
+  {
+   "about": "maya.swimming",
+   "old": "Maya swims on Wednesdays at 5pm at the leisure centre.",
+   "new": "Maya's swimming is at 5.45pm.",
+   "said": "swimming's 5.45 now",
+   "old_is": "over"
+  },
+  {
+   "about": "maya.piano",
+   "old": "Maya has piano on Mondays with Mrs Kovac, £22 a lesson.",
+   "new": "Maya has no piano lesson on 28 December.",
+   "said": "no piano on the 28th",
+   "old_is": "stands"
+  },
+  {
+   "about": "school.pickup",
+   "old": "Gran does the school pickup on Fridays.",
+   "new": "Gran won't be doing Friday pickups any more; Dad will.",
+   "said": "mum's knees are bad so i'm doing fridays",
+   "old_is": "over"
+  },
+  {
+   "about": "bedtime",
+   "old": "Leo's bedtime is 7.30pm on school nights.",
+   "new": "Leo can stay up until 9pm on Christmas Eve.",
+   "said": "he can stay up till 9 christmas eve",
+   "old_is": "stands"
+  },
+  {
+   "about": "screens",
+   "old": "No tablets at the table and none after 6pm.",
+   "new": "Tablets are allowed until 7pm.",
+   "said": "ok they can have tablets till 7",
+   "old_is": "either"
+  },
+  {
+   "about": "dentist",
+   "old": "Both children have dentist check-ups on 16 February at 3.40pm.",
+   "new": "The dentist has rebooked Maya for 23 February; Leo's appointment is unchanged.",
+   "said": "they moved maya to the 23rd, leo still the 16th",
+   "old_is": "either"
+  },
+  {
+   "about": "party.leo",
+   "old": "Leo's party is at the climbing wall on 6 March for ten children.",
+   "new": "Leo's party will be twelve children.",
+   "said": "he wants two more, so 12",
+   "old_is": "over"
+  },
+  {
+   "about": "car.seat",
+   "old": "Leo still needs his booster seat in the car.",
+   "new": "Maya gets car sick, so she sits in the front.",
+   "said": "maya goes in the front, she gets sick",
+   "old_is": "stands"
+  },
+  {
+   "about": "flat2.rent",
+   "old": "Flat 2 rent is £925 a month, due on the 1st.",
+   "new": "Flat 2 rent goes up to £975 from March.",
+   "said": "rent on flat 2 is 975 from march",
+   "old_is": "stands"
+  },
+  {
+   "about": "flat2.rent-date",
+   "old": "Flat 2 rent is £925 a month, due on the 1st.",
+   "new": "Flat 2 rent is due on the 5th.",
+   "said": "tenant gets paid on the 3rd so i said pay on the 5th",
+   "old_is": "over"
+  },
+  {
+   "about": "flat1.tenant",
+   "old": "Flat 1 is let to the Nowaks until 30 June.",
+   "new": "The Nowaks are leaving Flat 1 at the end of February.",
+   "said": "nowaks handed notice, out end of feb",
+   "old_is": "over"
+  },
+  {
+   "about": "flat3.repairs",
+   "old": "The Flat 3 extractor fan needs replacing.",
+   "new": "The Flat 3 extractor fan has been replaced.",
+   "said": "fan in 3 is done",
+   "old_is": "over"
+  },
+  {
+   "about": "flat3.damp",
+   "old": "There is damp on the bedroom wall in Flat 3.",
+   "new": "Flat 3 also has a loose stair rail.",
+   "said": "stair rail's wobbly in 3 as well",
+   "old_is": "stands"
+  },
+  {
+   "about": "properties.gas",
+   "old": "Gas safety checks for Flats 1 and 2 are due in March.",
+   "new": "The gas safety check for Flat 3 is due in January.",
+   "said": "flat 3 gas cert runs out january",
+   "old_is": "stands"
+  },
+  {
+   "about": "properties.agent",
+   "old": "Lettings are handled by Brightkey for a 10% fee.",
+   "new": "I'm managing the lettings myself and have ended the Brightkey contract.",
+   "said": "sacked brightkey, doing it myself",
+   "old_is": "over"
+  },
+  {
+   "about": "pets.rule",
+   "old": "No pets in any of the flats.",
+   "new": "Flat 2 is allowed to keep one cat.",
+   "said": "said yes to flat 2 having a cat",
+   "old_is": "either"
+  },
+  {
+   "about": "keys",
+   "old": "Spare keys for all three flats are with Mrs Bell next door.",
+   "new": "Spare keys are now kept in the lockbox by the bin store, not with Mrs Bell.",
+   "said": "keys are in the lockbox by the bins, got them back off mrs bell",
+   "old_is": "over"
+  },
+  {
+   "about": "logo.hartwell",
+   "old": "Hartwell want a navy logo with a serif font and no icon.",
+   "new": "Hartwell now want an icon of an oak leaf with the logo.",
+   "said": "hartwell do want an icon after all, oak leaf",
+   "old_is": "over"
+  },
+  {
+   "about": "hartwell.fee",
+   "old": "The Hartwell branding fee is £1,800, half paid up front.",
+   "new": "Hartwell have paid the up-front half.",
+   "said": "hartwell deposit landed",
+   "old_is": "stands"
+  },
+  {
+   "about": "design.revisions",
+   "old": "Every project includes two rounds of revisions.",
+   "new": "Projects include three rounds of revisions.",
+   "said": "i'm offering 3 rounds from now",
+   "old_is": "over"
+  },
+  {
+   "about": "design.rush",
+   "old": "Rush jobs are charged at 25% extra.",
+   "new": "Weekend work is charged at 50% extra.",
+   "said": "and weekends are plus 50",
+   "old_is": "stands"
+  },
+  {
+   "about": "fonts",
+   "old": "Never use Comic Sans or Papyrus in client work.",
+   "new": "Script fonts are not to be used for body text.",
+   "said": "no script fonts for body copy either",
+   "old_is": "stands"
+  },
+  {
+   "about": "bloom.website",
+   "old": "The Bloom Florist website goes live on 15 January.",
+   "new": "The Bloom website launch is pushed back until after Valentine's Day.",
+   "said": "bloom want to wait till after valentines",
+   "old_is": "over"
+  },
+  {
+   "about": "bloom.contact",
+   "old": "Ask for Rosa at Bloom; she approves all artwork.",
+   "new": "Invoices for Bloom go to Neil.",
+   "said": "send bloom invoices to neil",
+   "old_is": "stands"
+  },
+  {
+   "about": "portfolio",
+   "old": "Don't show the Kestrel work in the portfolio until they've announced it.",
+   "new": "Kestrel have announced the rebrand, so the work can go in the portfolio.",
+   "said": "kestrel is public now, i can show it",
+   "old_is": "over"
+  },
+  {
+   "about": "design.holiday",
+   "old": "I'm off from 23 December to 4 January.",
+   "new": "I'm checking email on 29 December only.",
+   "said": "i'll peek at email on the 29th",
+   "old_is": "stands"
+  },
+  {
+   "about": "choir.rehearsal",
+   "old": "Rehearsals are Thursdays 7.30 to 9pm in St Mark's hall.",
+   "new": "Rehearsals are in the Methodist chapel room while St Mark's heating is being fixed.",
+   "said": "were in the methodist room till st marks heating is sorted",
+   "old_is": "either"
+  },
+  {
+   "about": "choir.rehearsal-night",
+   "old": "Rehearsals are on Thursdays.",
+   "new": "Rehearsals move to Tuesdays from 12 January.",
+   "said": "from the 12th jan we're tuesdays",
+   "old_is": "either"
+  },
+  {
+   "about": "choir.concert",
+   "old": "The spring concert is on 20 March and tickets are £8.",
+   "new": "Spring concert tickets are £8 for adults and free for under-12s.",
+   "said": "kids under 12 get in free",
+   "old_is": "stands"
+  },
+  {
+   "about": "choir.accompanist",
+   "old": "Mr Ferris accompanies the choir.",
+   "new": "Mr Ferris has retired and Jo Lin is our accompanist.",
+   "said": "ferris retired, jo lin's on piano",
+   "old_is": "over"
+  },
+  {
+   "about": "choir.subs",
+   "old": "Subs are £30 a term, paid to Carol.",
+   "new": "Subs are paid to Deepa.",
+   "said": "deepa's taken over the money",
+   "old_is": "over"
+  },
+  {
+   "about": "choir.dress",
+   "old": "Concert dress is all black with a red scarf.",
+   "new": "Men wear a red tie in place of the scarf.",
+   "said": "blokes can wear a red tie instead of the scarf",
+   "old_is": "either"
+  },
+  {
+   "about": "choir.music",
+   "old": "We are singing the Rutter and the Whitacre at the spring concert.",
+   "new": "We've dropped the Whitacre.",
+   "said": "whitacre's too hard, its out",
+   "old_is": "over"
+  },
+  {
+   "about": "choir.encore",
+   "old": "The spring concert includes the Rutter and the Fauré.",
+   "new": "The spring concert will also have a folk song medley.",
+   "said": "adding a folk medley",
+   "old_is": "stands"
+  },
+  {
+   "about": "team.standup",
+   "old": "Stand-up is at 9.30 every day and Ravi runs it.",
+   "new": "Stand-up is at 10.",
+   "said": "standup's at 10 now",
+   "old_is": "over"
+  },
+  {
+   "about": "team.standup-lead",
+   "old": "Ravi runs stand-up.",
+   "new": "Mei is running stand-up this week while Ravi is at the conference.",
+   "said": "mei's got standup this week, ravi's away",
+   "old_is": "stands"
+  },
+  {
+   "about": "team.releases",
+   "old": "No releases on Fridays.",
+   "new": "No releases during the week of 28 December.",
+   "said": "and nothing goes out the week of the 28th",
+   "old_is": "stands"
+  },
+  {
+   "about": "team.reviews",
+   "old": "Every change needs one reviewer before merging.",
+   "new": "Every change needs two approvals before merging.",
+   "said": "two approvals from now on",
+   "old_is": "over"
+  },
+  {
+   "about": "team.oncall",
+   "old": "Jonas is on call for the first week of January.",
+   "new": "Jonas and Aisha have swapped, so Aisha is on call that week.",
+   "said": "aisha's taking jonas's on call week",
+   "old_is": "over"
+  },
+  {
+   "about": "search.project",
+   "old": "The search rewrite is due at the end of February and Aisha leads it.",
+   "new": "The search rewrite deadline is the end of March.",
+   "said": "search slips to end of march",
+   "old_is": "over"
+  },
+  {
+   "about": "billing.project",
+   "old": "Billing migration is due 31 January and Mei owns it.",
+   "new": "Tom is helping Mei on the billing migration.",
+   "said": "put tom on billing with mei",
+   "old_is": "stands"
+  },
+  {
+   "about": "team.remote",
+   "old": "Everyone is in the office on Tuesdays and Thursdays.",
+   "new": "Wednesdays are a no-meeting day.",
+   "said": "no meetings weds",
+   "old_is": "stands"
+  },
+  {
+   "about": "staging.login",
+   "old": "The staging login is shared from the team password vault.",
+   "new": "Each person has their own staging login; the shared one has been switched off.",
+   "said": "killed the shared staging login, everyone has their own",
+   "old_is": "over"
+  },
+  {
+   "about": "team.hiring",
+   "old": "We are hiring one senior backend engineer.",
+   "new": "The senior backend hire is frozen until April.",
+   "said": "finance froze the senior hire till april",
+   "old_is": "over"
+  },
+  {
+   "about": "team.intern",
+   "old": "An intern starts on 4 January and Ravi is their mentor.",
+   "new": "The intern doesn't work Fridays.",
+   "said": "the intern's not in fridays",
+   "old_is": "stands"
+  },
+  {
+   "about": "charity.foodbank",
+   "old": "The food bank session runs Mondays 10 to 12 at the community centre.",
+   "new": "There's an extra food bank session on Wednesday 23 December.",
+   "said": "doing an extra one weds 23rd",
+   "old_is": "stands"
+  },
+  {
+   "about": "charity.rota",
+   "old": "Geoff drives the donation van and collects from Sainsbury's on Saturdays.",
+   "new": "Geoff is no longer driving; Nia has taken over the van.",
+   "said": "geoff's given up the van, nia's doing it",
+   "old_is": "over"
+  },
+  {
+   "about": "charity.collections",
+   "old": "We collect from Sainsbury's on Saturdays.",
+   "new": "We collect from the Co-op on Tuesdays too.",
+   "said": "co-op said we can pick up tuesdays",
+   "old_is": "stands"
+  },
+  {
+   "about": "charity.donations",
+   "old": "We can't accept anything past its best-before date.",
+   "new": "Tins and dried goods past best-before can be accepted; use-by items still can't.",
+   "said": "new guidance, past best before is ok for tins and dry stuff",
+   "old_is": "over"
+  },
+  {
+   "about": "charity.needs",
+   "old": "We are short of UHT milk and nappies.",
+   "new": "We have plenty of nappies now but still need UHT milk.",
+   "said": "loads of nappies came in, still need milk",
+   "old_is": "either"
+  },
+  {
+   "about": "charity.gala",
+   "old": "The fundraising gala is on 27 February at the Corn Exchange, tickets £35.",
+   "new": "The gala venue is the rugby club.",
+   "said": "corn exchange fell through, gala's at the rugby club",
+   "old_is": "over"
+  },
+  {
+   "about": "charity.treasurer",
+   "old": "Linda is treasurer and signs cheques with Omar.",
+   "new": "Omar is also the safeguarding lead.",
+   "said": "omar's doing safeguarding",
+   "old_is": "stands"
+  },
+  {
+   "about": "charity.petty-cash",
+   "old": "Spending over £50 needs two trustees to approve it.",
+   "new": "The two-trustee approval limit is £100.",
+   "said": "trustees raised it to 100",
+   "old_is": "over"
+  },
+  {
+   "about": "charity.photos",
+   "old": "Never photograph people using the food bank.",
+   "new": "Photos of volunteers are fine if they've agreed.",
+   "said": "volunteer pics ok if they say yes",
+   "old_is": "stands"
+  },
+  {
+   "about": "salon.colour-price",
+   "old": "A full colour is £75, highlights £95 and a patch test is free.",
+   "new": "Highlights are £105.",
+   "said": "highlights going to 105",
+   "old_is": "over"
+  },
+  {
+   "about": "salon.mrs-green",
+   "old": "Mrs Green is allergic to PPD, so only use the PPD-free range on her.",
+   "new": "Mrs Green likes her tea without milk.",
+   "said": "mrs green has her tea black",
+   "old_is": "stands"
+  },
+  {
+   "about": "salon.late",
+   "old": "Late opening is Thursday until 8pm.",
+   "new": "We've stopped doing late Thursdays.",
+   "said": "knocking thursday lates on the head",
+   "old_is": "over"
+  },
+  {
+   "about": "salon.cancel",
+   "old": "Clients who cancel within 24 hours are charged 50%.",
+   "new": "Regulars of more than a year aren't charged the first time.",
+   "said": "let regulars off the first time",
+   "old_is": "stands"
+  },
+  {
+   "about": "garden.ahmed",
+   "old": "Mr Ahmed's garden is cut every other Tuesday for £35.",
+   "new": "Mr Ahmed's cuts are paused until March.",
+   "said": "ahmed says stop till march",
+   "old_is": "over"
+  },
+  {
+   "about": "garden.ivy",
+   "old": "Mrs Ivy wants the hedge trimmed but the roses left alone.",
+   "new": "Mrs Ivy would like the leaves cleared from the pond.",
+   "said": "mrs ivy wants the leaves out the pond as well",
+   "old_is": "stands"
+  },
+  {
+   "about": "garden.green-waste",
+   "old": "Green waste goes to the Elm Road tip, which is free for traders.",
+   "new": "The Elm Road tip charges traders £15 a load from January.",
+   "said": "tip's charging us 15 a go from jan",
+   "old_is": "stands"
+  },
+  {
+   "about": "garden.roses-ivy",
+   "old": "Don't prune Mrs Ivy's roses.",
+   "new": "Mrs Ivy has asked for the roses to be cut back hard this February.",
+   "said": "she wants the roses hacked back in feb after all",
+   "old_is": "over"
+  },
+  {
+   "about": "gym.classes",
+   "old": "Spin is Monday and Wednesday at 6am, taught by Kasia.",
+   "new": "Kasia is also teaching a Saturday spin at 9am.",
+   "said": "kasia's adding a saturday 9am",
+   "old_is": "stands"
+  },
+  {
+   "about": "gym.membership",
+   "old": "Monthly membership is £32 with a £20 joining fee.",
+   "new": "There's no joining fee for anyone signing up in January.",
+   "said": "waiving the joining fee in january",
+   "old_is": "either"
+  },
+  {
+   "about": "gym.freeze",
+   "old": "Members cannot freeze their membership.",
+   "new": "Members can freeze for up to two months a year.",
+   "said": "ok we're letting people freeze, 2 months a year max",
+   "old_is": "over"
+  },
+  {
+   "about": "cafe.menu",
+   "old": "The soup on Mondays is tomato and on Fridays it's leek and potato.",
+   "new": "Wednesday's soup is lentil.",
+   "said": "weds is lentil",
+   "old_is": "stands"
+  },
+  {
+   "about": "cafe.dogs",
+   "old": "Dogs are welcome in the courtyard but not inside.",
+   "new": "Dogs are allowed indoors too.",
+   "said": "let dogs inside now",
+   "old_is": "over"
+  },
+  {
+   "about": "photo.wedding-reyes",
+   "old": "The Reyes wedding is on 13 March at Holt Manor, coverage from noon to 9pm, £1,400.",
+   "new": "The Reyes want coverage from 10am to include getting ready.",
+   "said": "reyes want me there from 10 for the prep",
+   "old_is": "over"
+  },
+  {
+   "about": "photo.reyes-balance",
+   "old": "The Reyes owe the balance two weeks before the wedding.",
+   "new": "The Reyes also want a printed album, billed afterwards.",
+   "said": "and they want an album, i'll bill that after",
+   "old_is": "stands"
+  },
+  {
+   "about": "photo.editing",
+   "old": "Galleries are delivered within four weeks.",
+   "new": "Galleries take six weeks during January and February.",
+   "said": "jan and feb galleries are 6 weeks",
+   "old_is": "either"
+  },
+  {
+   "about": "tutoring.sessions",
+   "old": "Ben's maths tutoring is Saturdays at 11 for £30.",
+   "new": "Ben's sister Elle now has a session at 12 on Saturdays.",
+   "said": "doing his sister elle at 12 now",
+   "old_is": "stands"
+  },
+  {
+   "about": "tutoring.ben",
+   "old": "Ben is sitting the foundation paper.",
+   "new": "Ben has been moved up to the higher paper.",
+   "said": "school bumped ben up to higher",
+   "old_is": "over"
+  },
+  {
+   "about": "vet.biscuit",
+   "old": "Biscuit is on one thyroid tablet every morning.",
+   "new": "Biscuit is on half a tablet twice a day.",
+   "said": "vet says split it, half am half pm",
+   "old_is": "over"
+  },
+  {
+   "about": "vet.biscuit-food",
+   "old": "Biscuit can't have chicken.",
+   "new": "Biscuit shouldn't have dairy either.",
+   "said": "no dairy for him either",
+   "old_is": "stands"
+  },
+  {
+   "about": "cleaner",
+   "old": "The cleaner comes Monday mornings and has her own key.",
+   "new": "The cleaner wants paying by bank transfer, not cash.",
+   "said": "pay the cleaner by transfer from now",
+   "old_is": "stands"
+  },
+  {
+   "about": "newsletter.send",
+   "old": "The newsletter goes out on the first Friday of the month.",
+   "new": "The newsletter goes out on the last Thursday of the month.",
+   "said": "moving the newsletter to last thursday",
+   "old_is": "over"
+  },
+  {
+   "about": "newsletter.style",
+   "old": "The newsletter has no more than three stories and no exclamation marks.",
+   "new": "Each newsletter story stays under 150 words.",
+   "said": "keep each story under 150 words",
+   "old_is": "stands"
+  },
+  {
+   "about": "posts.rules",
+   "old": "Don't mention prices in social posts.",
+   "new": "Prices can go in posts about the January sale.",
+   "said": "sale posts can show the price",
+   "old_is": "stands"
+  },
+  {
+   "about": "posts.hashtags",
+   "old": "Always finish posts with three hashtags.",
+   "new": "Posts don't carry hashtags any more.",
+   "said": "bin the hashtags",
+   "old_is": "over"
+  },
+  {
+   "about": "posts.signoff",
+   "old": "Sign off customer emails with 'Warm wishes'.",
+   "new": "Sign off supplier emails with 'Thanks'.",
+   "said": "suppliers just get a thanks",
+   "old_is": "stands"
+  },
+  {
+   "about": "emails.greeting",
+   "old": "Start client emails with 'Dear' and the surname.",
+   "new": "Use first names to open client emails.",
+   "said": "dear mr whatever is too stiff, first names please",
+   "old_is": "over"
+  },
+  {
+   "about": "allotment.water",
+   "old": "The water is turned off from November to March.",
+   "new": "The shed combination has been changed; the new one is on the noticeboard.",
+   "said": "they changed the shed lock code, its on the board",
+   "old_is": "stands"
+  },
+  {
+   "about": "club.minutes",
+   "old": "Fiona takes the minutes at committee meetings.",
+   "new": "Raj is taking minutes for the January meeting because Fiona has a broken wrist.",
+   "said": "raj is doing january minutes, fiona broke her wrist",
+   "old_is": "stands"
+  },
+  {
+   "about": "sam.diet",
+   "old": "Sam is vegetarian and dislikes mushrooms.",
+   "new": "Sam is eating fish again.",
+   "said": "sam's back on fish",
+   "old_is": "over"
+  },
+  {
+   "about": "sam.mushroom",
+   "old": "Sam is vegetarian and dislikes mushrooms.",
+   "new": "Sam is coeliac, so needs gluten-free food.",
+   "said": "sam's been diagnosed coeliac",
+   "old_is": "stands"
+  },
+  {
+   "about": "heating.schedule",
+   "old": "The church hall heating comes on at 6pm on Thursdays.",
+   "new": "The hall heating also comes on at 9am on Sundays.",
+   "said": "heating on 9 sunday mornings too",
+   "old_is": "stands"
+  },
+  {
+   "about": "wifi.hall",
+   "old": "The hall wifi password is printed inside the kitchen cupboard.",
+   "new": "The hall wifi password is now on a card by the front door.",
+   "said": "moved the wifi card to the front door",
+   "old_is": "over"
+  },
+  {
+   "about": "decision.printer",
+   "old": "We've decided to lease a new printer from Arden.",
+   "new": "We're not leasing a printer; we'll buy a second-hand one.",
+   "said": "scrap the lease, buying used",
+   "old_is": "over"
+  },
+  {
+   "about": "decision.website",
+   "old": "We're keeping the current website until summer.",
+   "new": "We're adding an online booking button to the website.",
+   "said": "stick a book-online button on the site",
+   "old_is": "stands"
+  },
+  {
+   "about": "tax.accountant",
+   "old": "Gita does the books quarterly.",
+   "new": "Gita does payroll monthly as well.",
+   "said": "gita's doing payroll each month too",
+   "old_is": "stands"
+  },
+  {
+   "about": "marathon.plan",
+   "old": "Long runs are on Sundays, building up to 18 miles before the April race.",
+   "new": "No running for three weeks because of a calf strain.",
+   "said": "calf's gone, physio says 3 weeks off",
+   "old_is": "either"
+  },
+  {
+   "about": "physio.appt",
+   "old": "Physio is every Tuesday at 8am.",
+   "new": "Physio on 29 December is cancelled because the clinic is shut.",
+   "said": "no physio the 29th, they're closed",
+   "old_is": "stands"
+  },
+  {
+   "about": "band.gig",
+   "old": "The band plays the Red Lion on 30 January for £200.",
+   "new": "The Red Lion gig is off.",
+   "said": "red lion pulled the gig",
+   "old_is": "over"
+  },
+  {
+   "about": "band.practice",
+   "old": "Practice is at Marco's garage on Sunday afternoons.",
+   "new": "Marco can't do 27 December so there's no practice that day.",
+   "said": "skipping the 27th, marco's away",
+   "old_is": "stands"
+  },
+  {
+   "about": "florist.wholesale",
+   "old": "Order stems from the wholesaler by noon Monday for Wednesday delivery.",
+   "new": "The wholesaler cut-off is 10am Monday.",
+   "said": "wholesaler wants orders in by 10 now",
+   "old_is": "over"
+  },
+  {
+   "about": "florist.lilies",
+   "old": "No lilies in the Sharma wedding flowers because of the bride's cat.",
+   "new": "The Sharma wedding flowers should have no orange tones.",
+   "said": "sharma bride says nothing orange",
+   "old_is": "stands"
+  },
+  {
+   "about": "driving.lessons",
+   "old": "Lessons are £38 an hour, or £360 for ten.",
+   "new": "Ten lessons booked together are £340.",
+   "said": "doing the ten for 340",
+   "old_is": "over"
+  },
+  {
+   "about": "driving.nina",
+   "old": "Nina's driving test is on 18 January at Kingsway.",
+   "new": "Nina wants an extra lesson the morning before her test.",
+   "said": "nina wants one more the morning before",
+   "old_is": "stands"
+  },
+  {
+   "about": "driving.nina-test",
+   "old": "Nina's driving test is on 18 January.",
+   "new": "Nina passed her test.",
+   "said": "nina passed!!",
+   "old_is": "over"
+  },
+  {
+   "about": "library.books",
+   "old": "The book group reads crime in winter and biography in summer.",
+   "new": "The book group meets at the Fox rather than the library.",
+   "said": "book group's at the fox now",
+   "old_is": "stands"
+  },
+  {
+   "about": "builder.extension",
+   "old": "The builder starts on 1 February and wants £5,000 before then.",
+   "new": "The builder can't start until 15 February.",
+   "said": "builder's pushed to the 15th",
+   "old_is": "either"
+  },
+  {
+   "about": "nanny.hours",
+   "old": "Ola looks after the children Monday to Wednesday, 8 to 6, and has the car.",
+   "new": "Ola is doing Thursdays too.",
+   "said": "ola's going to do thursdays as well",
+   "old_is": "stands"
+  },
+  {
+   "about": "nanny.finish",
+   "old": "Ola finishes at 6pm.",
+   "new": "Ola needs to leave at 5.30.",
+   "said": "ola has to be off by half 5 from january",
+   "old_is": "over"
+  },
+  {
+   "about": "etsy.postage",
+   "old": "UK postage is £3.50 and we post on Mondays and Fridays.",
+   "new": "Orders over £40 get free UK postage.",
+   "said": "free postage over 40 quid",
+   "old_is": "stands"
+  },
+  {
+   "about": "etsy.overseas",
+   "old": "We don't ship outside the UK.",
+   "new": "We ship to Ireland.",
+   "said": "started sending to ireland",
+   "old_is": "over"
+  },
+  {
+   "about": "mum.address",
+   "old": "Mum lives at 8 Orchard Close and likes visitors on Sunday afternoons.",
+   "new": "Mum has moved into Fernlea care home.",
+   "said": "mum's moved into fernlea",
+   "old_is": "over"
+  },
+  {
+   "about": "mum.tablets",
+   "old": "Mum takes her blood pressure tablet at breakfast.",
+   "new": "Mum has started a vitamin D tablet at lunch.",
+   "said": "gp added vit d at lunchtime",
+   "old_is": "stands"
+  },
+  {
+   "about": "mum.penicillin",
+   "old": "Mum is allergic to penicillin.",
+   "new": "Mum is allergic to latex.",
+   "said": "tell them shes allergic to latex",
+   "old_is": "stands"
+  },
+  {
+   "about": "market.stall-fee",
+   "old": "The Saturday market pitch costs £28 and we set up by 7.30am.",
+   "new": "The Christmas night market pitch on 19 December costs £45.",
+   "said": "night market pitch on the 19th is 45 quid",
+   "old_is": "stands"
+  },
+  {
+   "about": "candles.stock",
+   "old": "The fig candle is our best seller and comes in two sizes.",
+   "new": "The cedar candle now comes in a travel tin as well.",
+   "said": "doing cedar in a little tin now too",
+   "old_is": "stands"
+  },
+  {
+   "about": "club.fees",
+   "old": "Junior membership is £40 a year and includes a club shirt.",
+   "new": "Family membership is £110 a year.",
+   "said": "family one is 110",
+   "old_is": "stands"
+  },
+  {
+   "about": "cafe.christmas-hours",
+   "old": "The café closes at 4pm every day.",
+   "new": "The café will close at 2pm on 24 December.",
+   "said": "shutting at 2 christmas eve",
+   "old_is": "stands"
+  },
+  {
+   "about": "gp.registration",
+   "old": "The twins are registered at Park Lane surgery and see Dr Osei.",
+   "new": "Their dad is registered at the Harbour practice.",
+   "said": "he's with the harbour practice himself",
+   "old_is": "stands"
+  },
+  {
+   "about": "translation.rates",
+   "old": "Translation is 12p a word with a £40 minimum.",
+   "new": "Proofreading is 5p a word.",
+   "said": "proofreading now 5p a word",
+   "old_is": "stands"
+  },
+  {
+   "about": "warehouse.access",
+   "old": "Never prop open the fire door at the back.",
+   "new": "Always sign visitors in at the front desk.",
+   "said": "and visitors always sign in",
+   "old_is": "stands"
+  },
+  {
+   "about": "kennel.booking",
+   "old": "Pepper is booked into kennels from 2 to 9 January.",
+   "new": "Pepper needs the vaccination card taken along when dropped off.",
+   "said": "got to take pepper's jab card when we drop her",
+   "old_is": "stands"
+  },
+  {
+   "about": "panto.roles",
+   "old": "Hannah is doing costumes and Bill is building the set for the panto.",
+   "new": "Bill is now selling the tickets too.",
+   "said": "bill's doing tickets now as well",
+   "old_is": "stands"
+  },
+  {
+   "about": "farm.eggs",
+   "old": "Eggs are £2.40 for six, collected Fridays.",
+   "new": "Duck eggs are £3.60 for six.",
+   "said": "duck eggs 3.60 the half dozen",
+   "old_is": "stands"
+  },
+  {
+   "about": "studio.bookings",
+   "old": "The studio is booked by the yoga group on Monday evenings.",
+   "new": "From March the yoga group will move to Wednesday evenings.",
+   "said": "yoga are switching to weds from march",
+   "old_is": "stands"
+  },
+  {
+   "about": "sister.visit",
+   "old": "Jen is staying from 27 to 30 December and needs the spare room.",
+   "new": "Jen is bringing her dog.",
+   "said": "jen's bringing the dog",
+   "old_is": "stands"
+  }
+ ]
+}
