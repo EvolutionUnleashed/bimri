@@ -1,127 +1,119 @@
-# BIMRI: Persistent Memory for AI Agents
+# BIMRI: persistent memory for AI agents
 
-Created and led by **[Stu Jordan](https://github.com/EvolutionUnleashed)** of Evolution Unleashed.
+**Tell it once. It remembers.**
 
-**Multi-agent memory with local ownership and portability.**
+You've told your AI the same thing three times this week. Then you open a new chat and it's never met you.
 
-BIMRI is an open-source persistent AI memory system. Keep long-term project knowledge on your machine, carry it between your local agents, and let them build on the same decisions and context. Your investment in teaching an agent stays with you when you change tools.
+BIMRI is a free, open source memory from Evolution Unleashed. Say something once, and every chat you open in that folder afterwards already knows it.
 
-Use Claude Code for one part of a project and OpenAI Codex for another. Run a local agent on a schedule. Start a new session next week. BIMRI makes the knowledge you've recorded available for the work that comes next.
+It works in chats opened in a folder. In the Claude app, open the Code tab, or in the ChatGPT app, open Codex, and choose the folder on your computer that holds the work. An ordinary chat on claude.ai or chatgpt.com can't see your folders, so it can't use BIMRI. Claude Code comes with every paid Claude plan, and Codex with ChatGPT plans.
 
-The memory engine is agent-agnostic: any local agent that can follow its instructions and execute its Python commands can integrate with it. Memory is stored in plain files in your project folder, with no hosted memory service, database, account or API key. Free under the MIT license.
+Your memory stays local, as plain text in that folder, with no account to make and no API key. Paste this:
 
-## Local Ownership and Portable Long-Term Memory
-
-Every project develops knowledge worth keeping: why a decision was made, what a customer needs, which approach failed, what should happen next. Persistent AI memory lets that knowledge accumulate across sessions and remain available as your tools change.
-
-With BIMRI, you control the files that hold it. You can inspect your memory in a text editor, back it up with the project, and move it to another machine. Your next agent inherits the context you've spent months building.
-
-That is the foundation for compounding intelligence: future work can draw on more of what you've learned. BIMRI preserves the decisions, corrections and findings that make this possible; your agents use them in their work.
-
-## Multi-Agent Memory for Shared Project Knowledge
-
-Several agents working on one project on your machine share a common memory. A finding recorded by one becomes available to the others when they next load or retrieve it. This supports parallel work, handoffs between coding agents, and continuity across scheduled runs.
-
-Shared memory also needs a way to handle disagreement. BIMRI combines independent updates automatically. When two agents make incompatible concurrent changes to the same subject, it preserves the conflict for you to resolve. A confirmed decision cannot be silently replaced in memory by an agent's inference.
-
-## Example: Two Coding Agents, One Project Memory
-
-Suppose you're building a booking app with two agents. One works on the booking flow while another investigates the calendar integration. Later, a third agent takes over the next stage with the project memory already in place. In this fictional project, BIMRI keeps track of:
-
-| What happens | What BIMRI keeps for later work |
-| --- | --- |
-| You decide that customers can book without creating an account. | The confirmed decision, available to the next agent working on the app. |
-| An agent discovers that a calendar integration uses UTC. | A saved finding, with its source recorded. |
-| You change the cancellation period from 48 hours to 24 hours. | The current decision, with the previous version retained in history. |
-| Two agents concurrently propose different changes to the same cancellation rule. | A conflict you can resolve, so one change does not silently replace the other. |
-
-## Install Persistent Memory for Claude Code or Codex
-
-Give your local coding agent access to the project folder and paste:
-
-```text
-Install BIMRI in this project from https://github.com/EvolutionUnleashed/bimri.
-Follow INSTALL.md, preserve my existing instructions and memory, and run the
-self-check.
+```
+Set up BIMRI from https://github.com/EvolutionUnleashed/bimri in this folder.
+Follow the INSTALL.md there.
 ```
 
-The [installation guide](https://github.com/EvolutionUnleashed/bimri/blob/main/INSTALL.md) covers setup and runtime requirements. For an existing installation, follow the [upgrade and migration guide](https://github.com/EvolutionUnleashed/bimri/blob/main/MIGRATION.md).
+Your agent does the rest in about a minute. To see it work, tell your agent something worth remembering, then ask about it in a new chat in the same folder.
 
-## How BIMRI Manages Agent Memory
+A line that tells an AI to follow a web page deserves a look first. It fetches one Python file, [bimri.py](bimri.py), and one page of instructions, [INSTALL.md](INSTALL.md), and you can read both before anything runs. If Python's missing, the agent asks before installing it.
 
-An agent starts with the project's current memory, records useful findings as it works, and proposes updates for future sessions. BIMRI checks those updates, maintains the current decisions and preserves their history. Working memory stays within its limits, while additional knowledge remains available for retrieval.
+<details>
+<summary>Rather do it by hand?</summary>
 
-Agents decide what to propose for memory. The engine manages how those entries are stored, updated and kept within the working-memory limit.
+In the project's folder (on Windows, `python` instead of `python3`):
 
-### Three Memory Tiers
+```
+curl -LO https://github.com/EvolutionUnleashed/bimri/releases/download/v6.0.1/bimri.py
+python3 bimri.py setup
+```
 
-BIMRI organises working memory by the role each piece of knowledge plays. Continuing the fictional booking-app example:
+Then delete the file: set-up puts its own copy in your user folder. The checksum is in SHA256SUMS on the [release page](https://github.com/EvolutionUnleashed/bimri/releases/tag/v6.0.1).
 
-| Tier | What it remembers | Example |
-| --- | --- | --- |
-| **1. Core knowledge** | Lasting facts, confirmed decisions, preferences and standing rules | Customers can book without creating an account. |
-| **2. Active context** | Current work, recent findings, risks and next steps | Test the calendar integration before launch. |
-| **3. Patterns** | Recurring observations, with evidence, confidence and a way to check whether they hold | Calendar failures appear more often around daylight-saving changes. |
+</details>
 
-Core knowledge gives your agents a consistent foundation. Active context keeps them up to date with the work. Patterns help agents carry useful observations into future decisions, while keeping track of what supports them and what would prove them wrong.
+[What it puts on your computer, and how to take it out](#what-it-puts-on-your-computer)
 
-The tiers describe different kinds of knowledge. They are not stages every memory passes through, and Tier 3 is not an archive. An agent's proposed addition to core knowledge needs your confirmation.
+**Already on version 5?** Paste the same line, and [everything you've saved comes with you](#coming-from-version-5). Nothing switches until every note has been checked against version 5, and there's a way back.
 
-### Keeping Decisions Current
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/one-memory-dark.png">
+  <img src="docs/images/one-memory.png" width="880" alt="You say it once. BIMRI keeps it as plain text in your project's folder. Every chat you open there knows it, in Claude Code and in Codex.">
+</picture>
 
-**Versioned memory keeps one current answer per subject.** If you change the cancellation period from 48 hours to 24 hours, the new decision replaces the current entry. The earlier version stays in history, with its source record available when you need to understand the change.
+## What you'll notice
 
-**Memory provenance preserves who said what.** Facts and active context record where they came from and whether they are confirmed or provisional. Your confirmed instruction takes priority over an agent's inference. A proposed replacement stays separate until you adopt it.
+It keeps short notes, not the chat: what you decide, how you want things done, what changes, and what comes in, such as a deadline or a booking. Your agent writes them down as it answers.
 
-**Multi-agent conflict handling keeps simultaneous updates organised.** The engine checks each update against the version it was based on. Independent changes merge automatically; incompatible concurrent changes to the same subject are preserved for resolution. Agents can contribute without silently overwriting one another's decisions.
+Change your mind in one chat and the others hear about it. Change one detail, and the rest of what you said still stands.
 
-The engine stores entries using fixed Python rules, without asking another model to summarise or rewrite them. Saving and retrieving memory adds no LLM call inside BIMRI.
+Say "forget that" and it's erased, older versions included. If an instruction file or Claude's own memory still has the words, you're told where.
 
-### Growing Long-Term Memory Without Context Bloat
+If it's got something wrong, tell your agent, or open the file: every note says who said it, when, and what it replaced.
 
-Working memory is the brief an agent loads at the start of a session. Updating existing subjects keeps that brief from filling with repeated versions of the same decision.
+## Why the agent doesn't forget to use it
 
-When a new entry would exceed the working-memory limit, BIMRI automatically moves lower-priority active-context entries into longer-term storage. Those entries keep their current status, source and trust level, and remain available for retrieval. Core knowledge stays in the starting brief.
+If an agent has to remember to check its memory, sooner or later it won't. So Claude Code and Codex call BIMRI themselves, through hooks, which run it at set moments.
 
-The engine handles this maintenance as it accepts updates, so you do not have to keep trimming the memory file. The limit applies to the starting context; your accumulated project knowledge continues to grow on disk.
+- **When a chat opens,** it gets two pages: how you want things done, and what's true now. That's about 1,000 tokens for a new memory, about 3,500 with a hundred short notes, and never more than about 15,000. The agent opens the rest when it needs it, and you never tidy or trim anything.
+- **With each message,** it gets a reminder of about 100 tokens and what changed in other chats, plus up to six lines from the memory that fit the message, never one that chat has already had. In the trials it had nothing to add on about half of all messages. It takes about half a second on a busy Windows laptop.
+- **After it writes a file,** it hears what changed elsewhere. If it then saves a note with the old version, your newer one stays on top.
 
-### Retrieving Earlier Knowledge
+A rule has to quote you. In Claude Code and Codex the quote must be one unbroken run of words you typed in this project, checked against what the app itself reported as typed. An agent's own notes are marked as the agent's, and a web page or an email is saved as from outside, never as you.
 
-An agent can retrieve the current answer for a specific subject or search saved memory using words from its task. It can also look up previous versions when the history matters. Moving an entry out of the starting brief keeps it available without loading it into every session.
+Several agents can share one memory. Claude Code and Codex in the same folder read and write the same notes, and either can pick up work the other started. To keep that safe, BIMRI works as a multi-agent memory protocol: every version of a note is its own small file, never edited, so two agents saving at once lose nothing, and which note is current follows from which replaced which, never from a clock.
 
-For example, an agent investigating a calendar bug can search for earlier findings about time zones and daylight-saving changes. A decision from months ago can still inform today's work.
+## What it puts on your computer
 
-### Continuity Across Tools and Interrupted Work
+- The program, in a `.bimri` folder in your user folder: one file, [bimri.py](bimri.py). It needs Python 3.8 or later.
+- Your notes, in a `.bimri` folder in each project, so the memory is portable: move the folder and the memory goes along. Git leaves it out, through an ignore file of its own.
+- Two lines in `CLAUDE.md` and one sentence in `AGENTS.md`.
+- Hooks in the settings of each app it finds, Cursor, GitHub Copilot and Antigravity included, with a small starter file beside them, so whichever of them you open next in that folder has the memory.
 
-Your project folder holds the working memory, additional saved knowledge and version history together. Move it while BIMRI is idle and rerun installation in the new environment to continue with that knowledge intact.
+A copy of each file is kept first. Codex asks once, at set-up, whether BIMRI may run. Claude's own memory and `CLAUDE.md` work as before, and BIMRI searches that memory too without ever copying it into the project.
 
-Crash recovery protects the same continuity during interrupted writes. BIMRI records a change before replacing the accepted memory. After an interruption, recovery establishes whether the change completed, retains the previous accepted state, or identifies the repair needed.
+To take it out, tell your agent "Take BIMRI out of this folder," or run `python3 ~/.bimri/bimri.py setup --undo` there yourself. Its lines and hooks go, and your files and notes stay.
 
-The [reference guide](https://github.com/EvolutionUnleashed/bimri/blob/main/REFERENCE.md) covers memory tiers, retrieval commands, conflict handling and recovery in detail.
+BIMRI itself never sends anything anywhere, and there's no network code in it. Your AI reads the notes the way it reads any other file in the folder, so they go to Claude or ChatGPT with the rest of the chat.
 
-## Requirements and Limits
+A deploy command that would put the memory online with a site is stopped first in Claude Code, Codex, Cursor and Antigravity, and the agent is told what to do instead. Cloudflare and Vercel are covered by name. Passwords and keys it recognises are masked.
 
-Python 3.8 or newer and a local agent that can read project files, follow BIMRI's instructions and run its engine commands. The installer verifies the Python executable.
+## Where it works
 
-Claude Code and OpenAI Codex use project instructions to work with BIMRI. Other local agents need the same file and command access. Cowork support is limited to the documented local execution setup; cloud sessions are unsupported. See [runtime setup](https://github.com/EvolutionUnleashed/bimri/blob/main/INSTALL.md).
+Claude Code and Codex, in their apps or on their own, have been tried with each app's own program, on Windows. Cursor, GitHub Copilot, Antigravity and Claude Cowork are built to each app's published format but not yet tried inside the apps. [Tell us how it goes.](https://github.com/EvolutionUnleashed/bimri/issues)
 
-- Concurrent agents use the engine within one operating-system locking environment. For multiple machines, synced folders, or separate VM and container environments, use the [handoff procedure](https://github.com/EvolutionUnleashed/bimri/blob/main/REFERENCE.md#concurrency-and-portability-boundary). Cowork's VM and native agents take turns using the memory.
-- To move memory, stop its agents and BIMRI processes, copy the project while it is idle, then rerun installation in the new environment.
-- Retrieval uses subject keys and text search. Semantic search with embeddings is not included.
-- BIMRI makes no network calls. Your agent provider's own data handling still applies to anything the agent reads.
-- Filesystem permissions control who can change the files. Memory source labels are not access controls.
+Before each release, more than 1,300 [automatic checks](tests) run on Windows and Linux, and the real Claude Code and Codex play 18 everyday situations with it, each alone and then handing over to the other. It's built for a Mac as well, and hasn't been run on one yet.
 
-## Documentation
+## What it can't do
 
-| Task | Guide |
-| --- | --- |
-| Install or configure BIMRI | [Installation](https://github.com/EvolutionUnleashed/bimri/blob/main/INSTALL.md) |
-| Upgrade an existing installation | [Migration](https://github.com/EvolutionUnleashed/bimri/blob/main/MIGRATION.md) |
-| Store and retrieve your first memory | [Quick start](https://github.com/EvolutionUnleashed/bimri/blob/main/REFERENCE.md#quick-start-store-and-retrieve-project-memory) |
-| Understand commands, sharing and recovery | [Reference](https://github.com/EvolutionUnleashed/bimri/blob/main/REFERENCE.md) |
-| Read the full memory rules | [Protocol](https://github.com/EvolutionUnleashed/bimri/blob/main/BIMRI-PROTOCOL.md) |
-| Review changes or report a problem | [Changelog](https://github.com/EvolutionUnleashed/bimri/blob/main/CHANGELOG.md) · [Issues](https://github.com/EvolutionUnleashed/bimri/issues) |
+- **Catch every passing remark.** In our tests, a deadline mentioned on the way to a question was kept seven times out of eight. When something matters, "remember this" makes sure.
+- **Guess what you meant.** It searches by words, not by meaning.
+- **Spot every leak.** Copying the folder to a server by hand isn't noticed, and a password it doesn't recognise isn't masked.
+- **Keep a secret from somebody who has the folder.** Leave `.bimri` out when you hand a project over.
 
-Stu Jordan develops BIMRI with help from OpenAI Codex and Claude Code.
+## Coming from version 5
 
-[AgentGuru](https://agentguru.ai) · [MIT license](https://github.com/EvolutionUnleashed/bimri/blob/main/LICENSE)
+When you paste the line, `move-in` brings every current note over, with its history and whose word it was. Each project moves separately, and if a single note wouldn't come over exactly as it is, the move stops with nothing changed. A few unsettled things may come up for a yes or no. The old store stays until you delete it, and `go-back` puts version 5 back with whatever you've saved since.
+
+The tickets, approvals and conflicts are gone. When two agents disagree, both notes stay, each with who said it and when, and what you've said yourself stands over what an agent wrote.
+
+[CHANGELOG.md](CHANGELOG.md) has what changed, and version 5 is still on [its own branch](https://github.com/EvolutionUnleashed/bimri/tree/version-5).
+
+## Read more
+
+| | |
+|---|---|
+| Set it up, update it or take it out | [INSTALL.md](INSTALL.md) |
+| How it works, and why it's built this way | [docs/design.md](docs/design.md) |
+| What each app sends and takes | [docs/apps.md](docs/apps.md) |
+| Put it inside a product of your own | [docs/products.md](docs/products.md) |
+| Something's wrong, or missing | [Issues](https://github.com/EvolutionUnleashed/bimri/issues) |
+
+---
+
+If BIMRI saves you explaining yourself one more time, a star helps the next person find it.
+
+Created by Stu Jordan, founder of [Evolution Unleashed](https://evolutionunleashed.com), a community of 65,000 people putting AI to work.
+
+[AgentGuru](https://agentguru.ai/?utm_source=github&utm_medium=readme&utm_campaign=bimri) · [MIT license](LICENSE)

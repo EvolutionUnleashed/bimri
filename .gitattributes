@@ -1,5 +1,1 @@
-# Python sources must match the release bytes on Windows too.
-*.py text eol=lf
-
-# This fixture is exact v5.0.2 authority evidence. Checkout must preserve bytes.
-tests/fixtures/v5.0.2-populated/** -text
+* text=auto eol=lf

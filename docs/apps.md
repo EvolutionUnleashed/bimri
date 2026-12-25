@@ -1,0 +1,92 @@
+# What each app sends and takes
+
+BIMRI works through hooks: small programs an app starts at fixed moments, which get a piece of JSON and may answer with one. Every app has its own names and its own shape for that. `read_event` in `bimri.py` turns whatever arrives into Claude Code's words, and `print_answer` gives the answer in the app's own shape. Everything between those two is the same for every app.
+
+| | Claude Code | Codex | Cursor | Copilot | Antigravity |
+|---|---|---|---|---|---|
+| Where our lines are | `.claude/settings.local.json` in the project | `~/.codex/hooks.json` | `~/.cursor/hooks.json` | `~/.copilot/hooks/bimri.json` | `~/.gemini/config/hooks.json` |
+| A chat starts | `SessionStart` | `SessionStart` | `sessionStart` | `sessionStart` | `SessionStart` |
+| A message | `UserPromptSubmit` | `UserPromptSubmit` | `beforeSubmitPrompt` | `userPromptSubmitted` | `PreInvocation` |
+| A file was written | `PostToolUse` | `PostToolUse`, `apply_patch` | `postToolUse`, `Write` | `postToolUse` | `PostToolUse` |
+| Before a deploy command | `PreToolUse` | `PreToolUse` | `beforeShellExecution` | none | `PreToolUse` |
+| The turn is over | `Stop` | `Stop` | `afterAgentResponse`, `stop` | `agentStop` | `Stop` |
+| Reads the page through | `@` imports in CLAUDE.md | the start hook | the start hook | the start hook | the start hook |
+| The owner has to approve | no | once, in Review hooks or `/hooks` | no | no | no |
+
+An app that has none of these still gets the sentence in AGENTS.md, which tells the agent where the pages are and how a note is left.
+
+## Seen working
+
+`tests/live/everyday.py` plays 18 everyday situations with the real apps, in throwaway folders: a wish said in one chat and followed in the next, a price that changes twice, a note that was poisoned, two chats at once, a long chat that was squeezed, a renamed folder, a memory from version 5, and so on. Claude Code gets one more, a chat that is closed and opened again later.
+
+| | On | Version | Right |
+|---|---|---|---|
+| Claude Code | Windows 11, 25 December 2026 | 2.1.345 | 19 of 19 |
+| Codex | the same | 0.180.0-alpha.5.1 | 18 of 18 |
+| Saved in Claude Code, used in Codex | the same | | 18 of 18 |
+| Saved in Codex, used in Claude Code | the same | | 18 of 18 |
+| The Claude desktop app's own Claude Code, started the way the app starts it | the same | 2.1.355 | 5 of 5 tried |
+
+One of the Codex situations, erasing a note, ran out of time at first on an overloaded computer, after the note was already gone. Played again by itself it was right twice.
+
+Cursor, Copilot, Antigravity and Cowork have only been checked against the shapes in this document so far, not in the apps themselves.
+
+## What holds for all of them
+
+- **A hook always ends with 0.** In Codex and Cursor a 2 means "refuse this message", and Python itself ends with 2 when a script isn't there. So no app starts the program directly. It starts a line that looks first whether the program is there, and does nothing when it isn't.
+- **Only the keys an app knows.** Codex marks a hook as failed when the answer holds one it doesn't.
+- **The answer is one line of plain ASCII**, so no code page on Windows can damage it. What comes in is read as UTF-8, whatever the system's own setting is, with or without a mark at the front.
+- **The owner's own hooks come first**, and ours keep their place in the list. Codex remembers what was approved by where it stands.
+- **Nothing waits for the end of the input.** An app may leave the line open. The program reads one whole JSON object and answers.
+- **Which app is calling** is in the line itself (`--app codex`). Cursor and Copilot also run hooks they find in Claude Code's settings: `which_app` tells them apart, so that nobody gets everything twice.
+
+## Who typed it
+
+A rule needs the owner's own words. What counts as typed is what the app hands over as the person's message, held against the app's own record of the chat. Not counted: a script (`codex exec`, the SDKs, `claude -p`), a timed job, another agent, a helper, the memory's own text coming back, and anything pasted in as a tool's result. An app that keeps no record gives "as reported", which stands below "seen being typed".
+
+## Claude Code
+
+Needs 2.1.147 or later: hooks with `args`, the `if` filter, and patterns for PowerShell. `setup` says so when it is older.
+
+- The two pages come in through `@.bimri/page.md` and `@.bimri/now.md` in CLAUDE.md. They stay in front of the chat when it is squeezed.
+- The hooks start Python with `-I` and one line of code, from the project's `settings.local.json`, which isn't shared with the project.
+- `permissions` let an agent look things up and leave a note without a question to the owner, and keep it from editing notes that are filed already.
+
+## Codex
+
+- Its answer to a hook is cut after about 2,500 tokens. `additionalContextLimit: 0` lifts that for the pages.
+- A write arrives as a patch in `tool_input.command`, and one patch can hold several files. `patched_files` takes it apart.
+- After it has squeezed a chat it doesn't always say so. The record of the chat does, so that is looked at.
+- `commandWindows` isn't needed: the one line works in PowerShell and in `sh`.
+- **On Windows its agents often can't start Python.** Codex runs their commands under a Windows account of their own, and that one isn't let into the folder where most people's Python lies. Hooks run as the owner. So there is a look after every command as well: when the agent asked the memory something and got no answer, the hook gives it (`unanswered`). It does that for looking things up and for forgetting, never for anything that changes the set-up.
+- On a Mac and on Linux the program does start there, but it may only read what is in the owner's own folder. What it can't clear away from inside goes with the next message.
+
+## Cursor
+
+- On Windows it runs the line through PowerShell. Use `python.exe`: with `pythonw.exe` it may not wait for the answer.
+- `sessionStart` can come too late for the first message, or not at all. So the first `beforeSubmitPrompt` of a chat brings the pages when no start was seen.
+- It hands the agent's follow-up back as if the owner had typed it. Those are known for what they are.
+- A turn the owner breaks off ends with `status` `aborted`. Nothing is said then, and it comes with the next message.
+- Folders on Windows arrive as `/C:/work`.
+
+## Copilot (its command line, and in VS Code)
+
+- Its hook file takes a program and its arguments, without a shell.
+- There is no hook before a command. Copilot refuses every command when such a hook can't start, and a Python that has moved would lock the owner out. So here a deploy command isn't stopped. The pages say what to publish instead.
+- It says `agentStop` for a helper as well, under the name of the chat that started it. The path of the record tells them apart.
+
+## Antigravity
+
+- It has no event for a message. `PreInvocation` comes before every call of the model, so only the first one after a new message says anything.
+- After a write nothing can be added. What was saved, and what changed in other chats, is said before its next step.
+- Texts have arrived with their JSON quotes still around them.
+- An empty answer has been seen to refuse a command, so where there is nothing to say nothing is printed.
+
+## Claude in Cowork
+
+A task there runs on a Linux machine of its own, reads no hooks and sees one folder of the owner's computer. Two ways in:
+
+1. **An extension of Claude's own app.** `serve` speaks the Model Context Protocol on standard input and output, with seven tools: `read_memory`, `open_notes`, `find_notes`, `save_note`, `forget_note`, `check_writing`, `start_memory`. Every call is a run of the program by itself, so an update counts from the next one on. What the owner is said to have typed can't be seen from there, so it is kept as reported.
+2. **The program inside the project**, `.bimri/bimri.py`, for where extensions aren't allowed. The task runs it itself. That machine can't delete a file until the owner allows it. So what is filed or forgotten is emptied and set aside, and the owner's own computer clears it away the next time it looks.
+
+The server answers clients of the older protocol versions, which begin with `initialize`, and of `2026-07-28`, which carries the version in every message.
