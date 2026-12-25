@@ -83,7 +83,7 @@ A deploy command that would put the memory online with a site is stopped first i
 
 Claude Code and Codex, in their apps or on their own, have been tried with each app's own program, on Windows. Cursor, GitHub Copilot, Antigravity and Claude Cowork are built to each app's published format but not yet tried inside the apps. [Tell us how it goes.](https://github.com/EvolutionUnleashed/bimri/issues)
 
-Before each release, more than 1,300 [automatic checks](tests) run on Windows and Linux, and the real Claude Code and Codex play 18 everyday situations with it, each alone and then handing over to the other. It's built for a Mac as well, and hasn't been run on one yet.
+Before each release, more than 1,300 [automatic checks](tests) run on Windows and Linux, and the real Claude Code and Codex play 18 everyday situations with it, each alone and then handing over to the other.
 
 ## What it can't do
 

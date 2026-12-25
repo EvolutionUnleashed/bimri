@@ -10,7 +10,7 @@ The first release of version 6: a new program, written from the start. A memory 
 - Only words you really typed make a rule. Where an agent puts them differently, you see your own words. What an email or a website said is never taken for yours.
 - A small change never takes the rest with it. Say that one detail is different now, and only that detail changes.
 - "Forget that" erases it from every copy the memory keeps.
-- The same memory in Claude Code and Codex, on Windows and Linux. It's built for a Mac as well, and hasn't been run on one yet. Cursor, Copilot, Antigravity and Claude Cowork are built in as well, and haven't been tried inside the apps yet.
+- The same memory in Claude Code and Codex, on Windows and Linux. Cursor, Copilot, Antigravity and Claude Cowork are built in as well, and haven't been tried inside the apps yet.
 - What changes in one chat is known in the others with their next message, or with the next file an agent writes while it works on by itself. A chat that is opened again hears it when it opens.
 - What you said first never takes the place of what you've said since, however late an agent saves it. Say it again, and it counts again.
 - A deploy command that would put the memory online with a site is stopped first, and an agent that packs it into an archive is told to leave it out.
