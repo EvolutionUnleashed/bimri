@@ -18,12 +18,14 @@ One project folder, one owner, any number of agent chats in any app. What the ow
 ```
 ~/.bimri/                  the owner's own folder, one per computer
   bimri.py                 the program, once for every project and every app
-  known/<id>.json          which project is where
-  key, chats/              salted marks of what was typed, and what each chat has been shown. Never the words. 14 days
+  known/<id>.json          which project is where, and the places it had before
+  key, chats/              salted marks of what was typed, what each chat has been shown, and the folder it was
+                           opened in. Never the words. 30 days
   cache/<id>-…/            the word index, what is ruled out, and copy.jsonl: a second copy of every note
   before/<id>/             the owner's files exactly as they were before set-up
   patterns/                what it has come to understand about how the two of them work: patterns.md to read,
-                           patterns.json behind it, and a count of replies since the last look back
+                           patterns.json behind it, and a count of replies since the last look back. Also the replies
+                           a look back is reading, and those left for the next one, until it's done
 
 ~/.codex, ~/.cursor, ~/.copilot, ~/.gemini/config
   bimri-hook.py            beside that app's own hook file: the small guard it starts
@@ -61,7 +63,7 @@ Write the month out in full in every date.
 
 And what every chat after that starts with: `- Write the month out in full in every date. (dates/01-pa98)`
 
-Header lines (`said`, `when`, `typed`, `replaces`, `over`, `under`, `kind`, `starts`, `until`, `never`, `asked`, `wording`, `from`, `came`, `chat`, `sum`), the text, and the owner's exact words under `>`. A note is never edited. A newer one replaces it, or a part of it, and says which. What is current follows from that and never from a clock, so a computer whose clock is wrong can't bury anything.
+Header lines (`said`, `when`, `typed`, `replaces`, `over`, `under`, `kind`, `starts`, `until`, `waits`, `never`, `asked`, `wording`, `from`, `came`, `chat`, `sum`), the text, and the owner's exact words under `>`. A note is never edited. A newer one replaces it, or a part of it, and says which. What is current follows from that and never from a clock, so a computer whose clock is wrong can't bury anything.
 
 - **Whose word it is**, four levels: from outside < an agent < the owner, as an app reported it < the owner, seen being typed.
 - **Three kinds:** rules (how they want things done), facts (what stays true), and everything else.
@@ -109,15 +111,19 @@ Rules say what the owner wants. This is about what goes wrong between the two of
 
 1. A hook counts the replies. That is all that happens while they work.
 2. After twenty replies and three days, or five in three weeks, the next chat that starts a job is asked to have a helper look back. `lookback` hands that helper up to sixty of the owner's replies since the last time, with what they had asked for and what the agent had said before each. Half are spread evenly. Half have the strongest words, as many happy as unhappy. Once in thirty days it is up to 240 from everything there is.
-3. The helper writes them out again, with one new one at most. The program holds that to plain checks: every quote is in a reply, a new one rests on three replies from two days and two chats, no line is missing or too long, nothing they refused comes back, and what they agreed to keeps its sentence letter for letter. What fails is sent back once.
+3. The helper writes them out again, with one new one at most. The program holds that to plain checks: every quote is in a reply, a new one rests on three replies from two days and two chats, no line is missing or too long, nothing they refused comes back, and what they agreed to keeps its sentence letter for letter. An app with only the tools never says which chat it is in, so a day stands for a chat there. What fails is sent back once.
 4. Seven is the most. An agreed one is never pushed out, so once all seven are agreed nothing new goes in until the owner lets one go. What there's no room for, and what can't be explained yet, waits on a shelf of twenty, and can hold up a new one later.
 5. All of them go beside the first message that starts a job, and again when the owner comes back on it. That second time is when most of it happens. A plain question or a "yes, do that" gets nothing.
 
 **What the owner loved can be something they've dropped since.** A reply that names what a pattern rests on, with a word in capitals such as the name of a piece of work, is always among the ones handed over. When the sentence turns against it and the pattern still rests on it, the helper is told where. If it's there again the program takes out the quote, and whatever else in the lines names it. A hunch that then has fewer than two quotes goes. Left to itself a helper missed that eight times in nine. Something they drop without naming it is still missed.
 
-**Whose word it is.** A hunch leans on the agent's habits and never on what the owner says. It becomes agreed only by words they really typed. A pattern belongs to the owner and not to a project, so it is in their own folder and goes to every project that isn't switched off. A look back in one app isn't handed quotes from another. The page with all of them shows every quote, in whichever app the owner asks for it.
+**Whose word it is.** A hunch leans on the agent's habits and never on what the owner says. It becomes agreed only by words they really typed. A pattern belongs to the owner and not to a project, so it is in their own folder and goes to every project that isn't switched off. A look back in one app isn't handed quotes from another. While one is going on, any other app is told so and gets nothing of it. The page with all of them shows every quote, in whichever app the owner asks for it. Nothing in BIMRI ever asks an agent to keep something from its owner, because one that is asked to is right to leave the whole job alone.
 
-**Where it can't be put beside a message** (an app with tools and no hooks), the lines stand on the page the agent reads first, and the agent leaves a line each time the owner reacts to something, because there is no record to read back.
+**A project that is switched off.** The nearest memory decides whose chats are read. So a client's folder that is switched off stays out when it lies within another one, and in a git worktree of that one. It stays out after it or the project around it has been renamed or moved, after it has been deleted, and after the memory has been taken out of it. A new memory in that same folder starts switched off. Some apps' own records show which folder a chat was in. For the others a hook writes it down when the chat is opened, and in an app with only the tools the agent names it. Where anything is switched off, a chat whose folder has gone or isn't known is only read if it was written down at the time whose it was, and nothing within that project is switched off.
+
+Switching a project off counts at once, also while a look back is going on. It takes out the quotes that came from that project's chats, or may have, and a hunch that then has fewer than two. One that was agreed keeps its sentence, because it stands on their yes. What stays and lost quotes that way says so on the page. Renaming or deleting a folder later takes no quote away. The switch counts for the folder it is said in. Where that is only a part of a project, it changes nothing, and the agent asks which of the two is meant.
+
+**Where it can't be put beside a message** (an app with tools and no hooks), the lines stand on the page the agent reads first, and the agent leaves a line each time the owner reacts to something, because there is no record to read back. Such an app never says which chat it is in, so a day stands for a chat there. When it's time to look back, the request comes with that page, and the agent does it without a helper, just before its last message.
 
 **Does it work for somebody it wasn't made with?** Three made-up owners, a physiotherapist, a builder and a bookkeeper, got 44 replies each, with two habits of their agent hidden in them. It found all six. Then each asked for a new job, three times over. Fresh judges, who weren't told which was which, saw the habit in five of the nine pieces made without the lines and in none of the nine made with them.
 
@@ -131,7 +137,7 @@ A product that comes as a folder of its own can bring the memory along and stand
 
 ## Forgetting
 
-`forget <subject> "<their words>"` erases every version, waiting copies, page copies, the index and the second copy, and leaves a mark that recognises the same text if a synced folder brings it back. The mark is a number worked out from the whole file, and nothing can be read back from it. Then it names whatever else still has them, such as an instruction file or the app's own memory, with the way to clear each.
+`forget <subject> "<their words>"` erases every version, waiting copies, page copies, the index and the second copy, takes the same words out from under a pattern and out of what waits for the next look back, and leaves a mark that recognises the same text if a synced folder brings it back. The mark is a number worked out from the whole file, and nothing can be read back from it. Then it names whatever else still has them, such as an instruction file or the app's own memory, with the way to clear each.
 
 ## Safety, all in code
 

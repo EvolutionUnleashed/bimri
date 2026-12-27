@@ -361,6 +361,7 @@ def renewed():
     check("not without the right number", b.code and "isn't the file" in r, r)
     r = b.run("update", new, number_of(new))
     check("a newer version goes in", b.code == 0 and b.run("version") == "6.7.8", r)
+    check("without a word about setting up, which the product does", "setup" not in r, r)
     check("and reads the same notes", "Harbour" in b.run("show", "bank"))
     back = os.path.join(b.home, "before")
     old = [x for x in os.listdir(back) if x.startswith("bimri-")]

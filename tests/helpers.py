@@ -198,6 +198,21 @@ def load(folder, claude=None, codex=None):
         return module
 
 
+def put_in_version5(folder, env=None):
+    """Version 5's own installation. It gives Python five seconds to start, and a busy computer may need more."""
+    for _ in range(6):
+        r = subprocess.run(
+            [PYTHON, os.path.join(VERSION5, "bimri-engine.py"), "install", "--target", folder],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            env=env,
+        )
+        if "five-second" not in r.stdout + r.stderr:
+            break
+    assert r.returncode == 0, r.stdout + r.stderr
+
+
 class Computer:
     """One owner's computer, with one project on it."""
 

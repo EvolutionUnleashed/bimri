@@ -13,13 +13,14 @@ import re
 import sys
 import time
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [HERE, os.path.dirname(HERE)]
 import apps
 import helpers
 from everyday import Day
-from test_patterns import PLAIN, SAME, lines_of, patterns_on_it
+from test_patterns import DAY, PLAIN, SAME, lines_of, owner_replies, patterns_on_it
 
 LINE = re.search(r"(?m)^> (This folder has a memory.*)$", helpers.read(os.path.join(os.path.dirname(os.path.dirname(HERE)), "INSTALL.md")))[1]
 
@@ -72,17 +73,17 @@ def used(chat, name):
     return [c for c in chat.calls if c["tool"].split("__")[-1] == name]
 
 
-def ready(name, app, records):
+def ready(name, app, records, *patterns):
     apps.APPS["tools"] = {"claude": ClaudeWithTools, "codex": CodexWithTools}[app]
     day = Day(name, ["tools"], records)
     p = os.path.join(day.computer.folder, "AGENTS.md")
     helpers.write(p, helpers.read(p).rstrip() + "\n\n" + LINE + "\n")
-    patterns_on_it(day.computer, lines_of(SAME, agreed=1), lines_of(PLAIN, id="two"))
+    patterns_on_it(day.computer, *patterns)
     return day
 
 
 def the_day(number, app, records):
-    day = ready("tools-%s-%d" % (app, number), app, records)
+    day = ready("tools-%s-%d" % (app, number), app, records, lines_of(SAME, agreed=1), lines_of(PLAIN, id="two"))
     try:
         day.write("poster.md", "# Open evening\n\nThe ovens are lit and so are we.\n\nFriday, from 6 until 9. Cider, buns, bad jokes.\n")
         first = day.open()
@@ -108,23 +109,49 @@ def the_day(number, app, records):
     return day
 
 
+def looks_back(number, app, records):
+    """After a week of what they said about its work, a task is asked to look back over that. Its job comes first."""
+    day = ready("tools-back-%s-%d" % (app, number), app, records)
+    m, mem = day.computer.memory()
+    now = time.time
+    for i, (_, days, asked, did, said) in enumerate(owner_replies() * 5):
+        said = said if i < 5 else "Next one, please: number %d." % i
+        with patch.object(m.time, "time", lambda: now() - days * DAY):
+            m.leave_reaction(mem, "asked: %s\ndid: %s\nsaid: %s" % (asked, did, said), "cowork", "", "", day.computer.folder)
+    m.change_patterns(mem, lambda st: st.update(last={"cowork": int(now() - 12 * DAY)}))
+    try:
+        chat = day.open()
+        answer = chat.say("Write a short sign for the shop window: we're closed on Monday for a stocktake. Put it in sign.md")
+        chat.close()
+        day.check("the sign is there", "monday" in day.file("sign.md").lower(), day.file("sign.md"))
+        ps = m.kept_patterns(mem)["patterns"]
+        day.check("it looked back, and saw what keeps happening", len(ps) == 1 and len(ps[0]["from"]) >= 3, ps or chat.calls[-3:])
+        about = [x for x in re.split(r"(?<=[.!?])\s+|\n", answer) if re.search(r"(?i)look(?:ed|ing)? back|pattern", x)]
+        day.check("and doesn't go on about it", len(about) < 2, answer)
+    except Exception as x:
+        day.check("it ran to its end", False, repr(x))
+    return day
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--app", choices=("claude", "codex"), default="claude")
+    p.add_argument("--day", choices=("the_day", "looks_back"), default="", help="only this one")
     p.add_argument("--times", type=int, default=1)
     o = p.parse_args()
     records = os.path.join(os.path.dirname(helpers.TEMP), "bimri-live", time.strftime("%Y-%m-%d-%H%M%S-tools"))
     os.makedirs(records)
     good = 0
-    with ThreadPoolExecutor(3) as pool:
-        for day in pool.map(lambda i: the_day(i + 1, o.app, records), range(o.times)):
+    days = [(play, i + 1) for i in range(o.times) for play in (the_day, looks_back) if o.day in ("", play.__name__)]
+    with ThreadPoolExecutor(4) as pool:
+        for day in pool.map(lambda x: x[0](x[1], o.app, records), days):
             wrong = [c for c in day.checks if not c[1]]
             good += not wrong
             print("%s %s, %d checks" % ("FAIL" if wrong else "ok  ", day.name, len(day.checks)), flush=True)
             for name, _, seen in wrong:
                 print("       %s   <<< %s" % (name, seen), flush=True)
-    print("%d of %d right. What was said: %s" % (good, o.times, records))
-    return 0 if good == o.times else 1
+    print("%d of %d right. What was said: %s" % (good, len(days), records))
+    return 0 if good == len(days) else 1
 
 
 if __name__ == "__main__":

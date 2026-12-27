@@ -1,5 +1,40 @@
 # What changed
 
+## 6.1.1, 28 December 2026
+
+**For the owner**
+
+- If you've switched BIMRI's patterns off in a client's folder, that client's chats now stay out of every look back. 6.1.0 still read the older ones if the folder around it has BIMRI too, and a pattern out of them could go to your other projects. The next look back erases it, unless you've said yes to it. So say "show me my BIMRI patterns", and read what's after "From" under the ones marked "agreed": your words, or that it's from a project you switched off. If it's that client, say "forget that one".
+- If that client's folder is inside a bigger one that has BIMRI too, 6.1.0 may have switched off the bigger one instead. Say "show me my BIMRI patterns" in the bigger one. If it says "Switched off for this project" at the top and you didn't mean that one, say "switch them on again for this project". Then say "switch BIMRI's patterns off for this project" in the client's folder.
+- If you use several apps, each now looks back only over what you typed in it. In 6.1.0 one could be handed what you'd typed in another, above all Cowork, OpenClaw and Hermes, which counted as one.
+- A new pattern can't get mixed up with another one any more. In 6.1.0 its "First move", what your agent will do first next time, could end up under the wrong sentence. Say "show me my BIMRI patterns", and "forget that one" where the two don't fit. Your agent can find it again later.
+- In Cowork, OpenClaw and Hermes a look back can now find new patterns too. We haven't tried that part inside those apps yet.
+- In Codex, your agent never got to look back on a computer with thousands of chats. Now it does.
+- "Forget that", about anything you've said, now also erases it from what's kept for the next look back.
+- You're told on the first day that your agent looks back, so 6.1.0 asked it not to mention it each time. An agent is right to refuse that, so BIMRI doesn't ask it any more.
+- There's nothing else for you to do. Your notes and rules stay as they are.
+
+**For whoever works on it**
+
+- The nearest memory decides whose chats a look back reads, in a git worktree too. That still holds when a folder or the project around it has been renamed, BIMRI has been taken out or the worktree is gone. A hook now writes down the folder a chat was opened in, because the records of Cursor, GitHub Copilot and Antigravity don't show it. Where anything is switched off, a chat whose folder has gone or isn't known is only read if a hook wrote down whose it was and nothing within that project is switched off. The chats of `shop north` and `shop-north`, which have one name in Claude Code, are told apart. Taking BIMRI out of a folder whose `.bimri` was deleted by hand now works, so its chats aren't read any more.
+- `patterns off here` erases at once what came from that project's chats, or may have, also under "Can't explain yet", and a guess left with fewer than two quotes. A pattern that stays and lost some says so under "From". Renaming or deleting a folder later takes no quote away.
+- `patterns off here` and `on here` count for the folder they're typed in. 6.1.0 went by the project the chat was opened in. Where the folder is only part of a project or a worktree, nothing is changed, and the answer says how to give it a memory of its own. A new memory in a folder where it was switched off starts switched off, and `setup` says so. `on here` switches it on again there, also when BIMRI has been taken out.
+- Where a command isn't let into the owner's folder, mostly in Codex and Antigravity, a hook does its work, but can't be sure which folder it ran in. So for `patterns off here` and `on here` it now changes nothing, and asks the agent to run it once more with the folder in it: `--in "full path"`.
+- `patterns off` counts at once, also while a look back is reading the chats or handing in its result. After that, `lookback` reads nothing and says how to switch it on again.
+- While one app looks back, another is told so and gets nothing of it, also on a command line. One that never does its look back no longer holds up the others. When the store is busy, `patterns` and `lookback` say "Try again in a minute" instead of ending in an error.
+- Apps with only the tools never say which chat they're in. In 6.1.0 everything left there counted as one chat, and a new pattern needs two. Now a day stands for a chat there, and each app goes by the name it gives when it connects, in any alphabet. `how_we_work` takes `off`, `off here`, `on` and `on here`. In Cowork they're on its list once the new extension is opened.
+- A reply that's kept, for the next look back or under a pattern, now has its project and folder with it. The next look back adds them to what 6.1.0 kept, as far as the app or a hook can tell. A waiting one that nobody can place isn't used, and is erased with the next `setup`, reply or look back.
+- No line in BIMRI asks an agent to keep something from its owner any more. In our trial, agents had left the look back alone because of one. Now they do it.
+- In Codex a hook has six seconds to look through the chats. When it ran out before it found anything, 6.1.0 took that for "there is nothing". Now the agent goes on with it, and going through 2,500 records takes about 3 seconds where it took more than 10.
+- BIMRI can read a pattern in nearly any layout, and tells the agent how to write it when it can't. We tried tens of thousands of mixes. 6.1.0 could turn a good one down, lose it, or file what stood under it with the pattern above. A rewritten pattern keeps its old quotes when none of the new ones can be read.
+- Where no app with hooks has been in a folder, the patterns are on the page the agent reads first. It's now written again at once when they change in another folder.
+- Words the owner has ruled out are now also looked for when a tool changes a file in several places at once.
+- In a file dropped in `.bimri/in/`, `kind: rule` and `kind: fact` count, and a line such as `rule: yes` can be in bold letters. In 6.1.0 those went into the note as text. The lines an agent leaves about a reply can be in bold too.
+- 29 February without a year can now be next year's. In December 2027, a note with `until: 29 February` would have had no end date.
+- The answer to `update` tells the agent to run `setup` once in the project's folder. The old version gives that answer, so this starts with the next update. After 6.1.0 there's nothing new to set up this time. After 6.0.1, the step is in [INSTALL.md](INSTALL.md#update).
+- A look back with a quote that's never closed is no longer slow to read: 16,000 characters took 16 seconds, and take a tenth of one now.
+- Some of the checks could fail by luck, on certain days or on a slow computer. They can't any more. The program was right each time.
+
 ## 6.1.0, 27 December 2026
 
 **For the owner**

@@ -65,7 +65,7 @@ You say | What happens
 
 It keeps seven at most. A better one can push out a guess, but never one you've agreed to. Once you've agreed to seven, nothing new goes in until you let one go.
 
-**If you have clients:** a project's notes only ever go to chats in that project. Patterns go to every project with BIMRI on that computer, but only the sentence and what to do about it, never your quotes. A pattern can still name a piece of work. To keep a client apart, say "switch BIMRI's patterns off for this project" in that client's folder. From then on your agent uses none there, and skips those chats when it looks back. A pattern it already has stays until you say "forget that one".
+**If you have clients:** a project's notes only ever go to chats in that project. Patterns go to every project with BIMRI on that computer, but only the sentence and what to do about it, never your quotes. A pattern can still name a piece of work. To keep a client apart, say "switch BIMRI's patterns off for this project" in that client's folder. From then on your agent uses none there, and skips those chats when it looks back. What it had from them is erased, except a pattern you've agreed to. That stays until you say "forget that one". The folder needs a memory of its own, and your agent asks if it has none.
 
 "Show me my BIMRI patterns" puts them all on one page, and you can switch them off everywhere. If the folder has earlier chats, your agent offers to look back over them on the first day.
 
@@ -92,7 +92,7 @@ It comes out of the plan you have. A look back is about 25,000 tokens, the same 
 ## What it puts on your computer
 
 - In your user folder, a `.bimri` folder with the program and a second copy of your notes. That's a safety copy, kept apart for each project. The program needs Python 3.8 or later.
-- In that same folder, your patterns, with short quotes of yours under each. The quotes stay there. For Hermes, OpenClaw and Cowork the sentences are also on a page in the project's `.bimri`.
+- In that same folder, your patterns, with short quotes of yours under each, and some of your replies until a look back has read them. All of that stays there. For Hermes, OpenClaw and Cowork the sentences are also on a page in the project's `.bimri`.
 - In each project, a `.bimri` folder with your notes in plain text. They're portable, because they move with the project. Git leaves them out.
 - Two lines in `CLAUDE.md` and one sentence in `AGENTS.md`.
 - In each app that allows it, a few lines in its settings and a small starter file, so the app runs BIMRI at set moments.
@@ -117,7 +117,7 @@ Each release goes through more than 1,500 [automatic checks](tests). With this v
 
 ## Already have it?
 
-**On version 6.0.1,** say "Update BIMRI from https://github.com/EvolutionUnleashed/bimri." The new version reads all your notes first. If it gets one wrong, you keep what you have. You hear about the patterns before the first look back, so you can say no.
+**On version 6,** say "Update BIMRI from https://github.com/EvolutionUnleashed/bimri." The new version reads all your notes first. If it gets one wrong, you keep what you have. You hear about the patterns before the first look back, so you can say no.
 
 **On version 5,** paste the [set-up line](#set-it-up). Every note comes with you, checked before anything switches, and `go-back` undoes it.
 
