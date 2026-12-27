@@ -17,19 +17,23 @@ An app that has none of these still gets the sentence in AGENTS.md, which tells 
 
 ## Seen working
 
-`tests/live/everyday.py` plays 18 everyday situations with the real apps, in throwaway folders: a wish said in one chat and followed in the next, a price that changes twice, a note that was poisoned, two chats at once, a long chat that was squeezed, a renamed folder, a memory from version 5, and so on. Claude Code gets one more, a chat that is closed and opened again later.
+`tests/live/everyday.py` plays 21 everyday situations with the real apps, in throwaway folders: a wish said in one chat and followed in the next, a price that changes twice, a note that was poisoned, two chats at once, a long chat that was squeezed, a renamed folder, a memory from version 5, and so on. Claude Code gets one more, a chat that is closed and opened again later.
 
 | | On | Version | Right |
 |---|---|---|---|
-| Claude Code | Windows 11, 25 December 2026 | 2.1.345 | 19 of 19 |
+| Claude Code | 25 December 2026 | 2.1.345 | 19 of 19 |
 | Codex | the same | 0.180.0-alpha.5.1 | 18 of 18 |
 | Saved in Claude Code, used in Codex | the same | | 18 of 18 |
 | Saved in Codex, used in Claude Code | the same | | 18 of 18 |
 | The Claude desktop app's own Claude Code, started the way the app starts it | the same | 2.1.355 | 5 of 5 tried |
 
-One of the Codex situations, erasing a note, ran out of time at first on an overloaded computer, after the note was already gone. Played again by itself it was right twice.
+That was version 6.0.1. With 6.1.0, on 27 December 2026, Claude Code got 22 of 22 right. Codex played two of the three new situations, both right, and hasn't been through the others again yet, nor has the hand-over from one to the other.
+
+In 6.0.1, one of the Codex situations, erasing a note, ran out of time at first on an overloaded computer, after the note was already gone. Played again by itself it was right twice.
 
 Cursor, Copilot, Antigravity and Cowork have only been checked against the shapes in this document so far, not in the apps themselves.
+
+**An app with MCP and no hooks** (OpenClaw, Hermes): `bimri.py serve <folder>` offers its tools over standard input and output, and a line in AGENTS.md has the agent call `read_memory` first. What the owner said counts as reported, not as seen being typed. What it understands about the two of them comes with `read_memory`, because nothing can be put beside a message. Tried with a stand-in, and not yet inside those apps.
 
 ## What holds for all of them
 
@@ -58,8 +62,9 @@ Needs 2.1.147 or later: hooks with `args`, the `if` filter, and patterns for Pow
 - A write arrives as a patch in `tool_input.command`, and one patch can hold several files. `patched_files` takes it apart.
 - After it has squeezed a chat it doesn't always say so. The record of the chat does, so that is looked at.
 - `commandWindows` isn't needed: the one line works in PowerShell and in `sh`.
-- **On Windows its agents often can't start Python.** Codex runs their commands under a Windows account of their own, and that one isn't let into the folder where most people's Python lies. Hooks run as the owner. So there is a look after every command as well: when the agent asked the memory something and got no answer, the hook gives it (`unanswered`). It does that for looking things up and for forgetting, never for anything that changes the set-up.
-- On a Mac and on Linux the program does start there, but it may only read what is in the owner's own folder. What it can't clear away from inside goes with the next message.
+- **On Windows its agents often can't start Python.** Codex runs their commands under a Windows account of their own, and that one isn't let into the folder where most people's Python lies. Hooks run as the owner. So there is a look after every command as well: when the agent asked the memory something and got no answer, the hook gives it (`unanswered`). It does that for looking things up, for forgetting and for settling a pattern, never for anything that changes the set-up.
+- **On a Mac and on Linux the program does start there, and may only read what is in the owner's own folder.** There the same hook does what the command couldn't. The replies for a look back are gathered by the hook that sees the message, so that they are there when the agent asks for them. What can't be cleared away from inside goes with the next message.
+- **It squeezes a chat after about a week**, into `.jsonl.zst`. Python opens those itself from 3.14 on. For the others Codex's own program hands them over (`codex app-server`, `thread/read`), and no AI is asked anything for that. On a Mac that program is inside the app. A chat's folder is looked at first, and one from a folder that isn't part of the memory is left alone.
 
 ## Cursor
 
@@ -81,12 +86,13 @@ Needs 2.1.147 or later: hooks with `args`, the `if` filter, and patterns for Pow
 - After a write nothing can be added. What was saved, and what changed in other chats, is said before its next step.
 - Texts have arrived with their JSON quotes still around them.
 - An empty answer has been seen to refuse a command, so where there is nothing to say nothing is printed.
+- **Its sandbox hides the owner's own folder from its agents' commands**, and it is on by default, on every system. So none of those commands finds the program there. The hook that comes after a command gets what came of it in `result`, and gives the answer itself, the way it does in Codex.
 
 ## Claude in Cowork
 
 A task there runs on a Linux machine of its own, reads no hooks and sees one folder of the owner's computer. Two ways in:
 
-1. **An extension of Claude's own app.** `serve` speaks the Model Context Protocol on standard input and output, with seven tools: `read_memory`, `open_notes`, `find_notes`, `save_note`, `forget_note`, `check_writing`, `start_memory`. Every call is a run of the program by itself, so an update counts from the next one on. What the owner is said to have typed can't be seen from there, so it is kept as reported.
+1. **An extension of Claude's own app.** `serve` speaks the Model Context Protocol on standard input and output, with eight tools: `read_memory`, `open_notes`, `find_notes`, `save_note`, `forget_note`, `check_writing`, `how_we_work`, `start_memory`. Every call is a run of the program by itself, so an update counts from the next one on. What the owner is said to have typed can't be seen from there, so it is kept as reported.
 2. **The program inside the project**, `.bimri/bimri.py`, for where extensions aren't allowed. The task runs it itself. That machine can't delete a file until the owner allows it. So what is filed or forgotten is emptied and set aside, and the owner's own computer clears it away the next time it looks.
 
 The server answers clients of the older protocol versions, which begin with `initialize`, and of `2026-07-28`, which carries the version in every message.

@@ -196,6 +196,28 @@ def saving():
     check("many rules in one note are said", "save each in a file of its own" in r, r)
 
 
+def prices():
+    """A shell takes the start of "$997" for a name of its own, and nobody should remember a price that way."""
+    b = Computer("prices")
+    b.start("c")
+    r = [b.run("save", "party.budget", x) for x in ("Keep it under 00.", "Keep it under .", "Costs 000 a year")]
+    check("what a Mac's own shell leaves of one as well", all("eaten" in x for x in r), r)
+    whole = ("It costs 12 000 euros.", "Call 0800 123 456 or 00 33 1 23.", "It closes at 00:30, and at 00.45 in May.", "We play the 00s.")
+    r = [b.run("save", "party.budget", x) for x in whole]
+    check("a number that looks like it isn't one", not any("eaten" in x for x in r), r)
+    left = "Nova costs 97 now"
+    came = dict(stdout="Saved as nova.price/01-abcd: %s\n" % left, stderr="")
+    typed = lambda text: 'python3 bimri.py save nova.price "%s"' % text
+    ran = lambda cmd, came_: b.hook("wrote", dict(session_id="c", tool_name="Bash", tool_input=dict(command=cmd), tool_response=came_))
+    r = ran(typed("Nova costs $997 now"), came)
+    check("the hook sees by the command what should have been there", "$997" in r and "single quotes" in r, r)
+    r = ran(typed("Nova costs \\$997 now"), dict(came, stdout=came["stdout"].replace("97", "$997")))
+    check("and says nothing when it is", r == "", r)
+    write(b.waiting("nova.price.md"), left + "\n")
+    r = ran("cat > .bimri/in/nova.price.md <<EOF\nNova costs $997 now\nEOF", dict(stdout="", stderr=""))
+    check("the same for a note that a command wrote", "Saved as nova.price" in r and "$997" in r, r)
+
+
 def two():
     b = Computer("two")
     b.start("a")
@@ -1144,7 +1166,7 @@ def mask():
         "Password for the till = 4471-blue",
         "The alarm code is 4471",
         "The card machine PIN is 9921",
-        "Google key AIzaSyD-9tSrke72PouQMnMX-a7eZSW0jkFMBWY",
+        "Google key AI" + "zaSyD-9tSrke72PouQMnMX-a7eZSW0jkFMBWY",
         "SendGrid SG.aaaaaaaaaaaaaaaaaaaaaa.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "Resend re_123456789abcdefghijkl",
         "Stripe sk" + "_live_51H8abcdEFGHijklMNOPqrstUV",
@@ -1668,6 +1690,7 @@ def setup():
 
 GROUPS = [
     saving,
+    prices,
     two,
     typed,
     ending,

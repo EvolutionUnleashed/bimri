@@ -1,5 +1,23 @@
 # What changed
 
+## 6.1.0, 27 December 2026
+
+**For the owner**
+
+- The third tier is back: what your agent comes to understand about how the two of you work. Every few days it looks back over what you've typed, and keeps seven sentences at most, each about the two of you, with what it will do first next time. It reads them before it starts a job and again when you come back to it on one. Say yes, no, forget that one, or how you'd put it. `patterns` shows the page, and `patterns off` switches it off, for one project with `off here`.
+- Where there are earlier chats, it offers on the first day to look back over those and shows what it noticed.
+- Change one detail, and the rest of the sentence stands, also when it was one sentence. In 6.0.1 "it depends on the job, but never under 500" could lose its first half when the 500 changed.
+- Ask for something to be done when something else happens, "when the supplier replies, send the order", and it waits on a list of its own until it has.
+- On a Mac and on Linux, a file only you could read stays that way when BIMRI adds its line to it. After 6.0.1 did, somebody else with an account on the same computer could read it. If you had made your project's `.claude/settings.local.json` private, `chmod 600` on it puts that back.
+
+**For whoever works on it**
+
+- `patterns`, `lookback` and the tool `how_we_work`. A note takes `waits:`. [design.md](docs/design.md) has how it works and what was tried.
+- An update adds the two commands to what Claude Code may run without asking, with the next chat that opens.
+- On a Mac and on Linux Codex's hook looks after commands as well now, because its agents can't write in the owner's own folder there. It is put in when `setup` is run again, and then Codex asks the owner once more to approve it.
+- Antigravity's sandbox hides the owner's own folder from its agents' commands. What they ask the memory is answered by the hook that comes after.
+- In double quotes a shell takes the start of a price like `$997` for a name of its own. When a price goes missing that way, the agent is told at once and saves it again.
+
 ## 6.0.1, 25 December 2026
 
 The first release of version 6: a new program, written from the start. A memory from version 5 comes over whole, and can go back.

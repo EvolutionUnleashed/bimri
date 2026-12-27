@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -177,19 +178,24 @@ def hold_open(path):
     return lambda: ctypes.windll.kernel32.CloseHandle(handle)
 
 
+ONE_AT_A_TIME = threading.Lock()
+
+
 def load(folder, claude=None, codex=None):
-    """The program itself, loaded for a check that has to look or reach inside. `folder`: its .bimri folder."""
+    """The program itself, loaded for a check that has to look or reach inside. `folder`: its .bimri folder. It reads
+    where that is as it loads, so two live situations that run side by side may not load it in the same moment."""
     base = os.path.dirname(folder)
-    os.environ["BIMRI_HOME"] = folder
-    os.environ["BIMRI_TYPED"] = "1"
-    os.environ["CLAUDE_CONFIG_DIR"] = claude or os.path.join(base, "claude-config")
-    os.environ["CODEX_HOME"] = codex or os.path.join(base, "codex")
-    load.count = getattr(load, "count", 0) + 1
-    spec = importlib.util.spec_from_file_location("bimri_%d" % load.count, ENGINE)
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
+    with ONE_AT_A_TIME:
+        os.environ["BIMRI_HOME"] = folder
+        os.environ["BIMRI_TYPED"] = "1"
+        os.environ["CLAUDE_CONFIG_DIR"] = claude or os.path.join(base, "claude-config")
+        os.environ["CODEX_HOME"] = codex or os.path.join(base, "codex")
+        load.count = getattr(load, "count", 0) + 1
+        spec = importlib.util.spec_from_file_location("bimri_%d" % load.count, ENGINE)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[spec.name] = module
+        spec.loader.exec_module(module)
+        return module
 
 
 class Computer:

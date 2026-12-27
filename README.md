@@ -1,114 +1,129 @@
 # BIMRI: persistent memory for AI agents
 
-**Tell it once. It remembers.**
+**Tell it once. It remembers, and over time it learns how the two of you work.**
 
 You've told your AI the same thing three times this week. Then you open a new chat and it's never met you.
 
-BIMRI is a free, open source memory from Evolution Unleashed. Say something once, and every chat you open in that folder afterwards already knows it.
+BIMRI is a free, open source memory from Evolution Unleashed, for any AI that works in a folder on your computer: ChatGPT, Claude, Cursor, Gemini, GitHub Copilot, Hermes, OpenClaw and others. So far it's been tried in Claude Code and ChatGPT's Codex. It's built for the rest and not tried there yet.
 
-It works in chats opened in a folder. In the Claude app, open the Code tab, or in the ChatGPT app, open Codex, and choose the folder on your computer that holds the work. An ordinary chat on claude.ai or chatgpt.com can't see your folders, so it can't use BIMRI. Claude Code comes with every paid Claude plan, and Codex with ChatGPT plans.
+Say something once, and every chat you open in that folder afterwards already knows it. An ordinary chat in a web browser can't see your folders, so it can't use BIMRI.
 
-Your memory stays local, as plain text in that folder, with no account to make and no API key. Paste this:
+If your AI has a memory of its own, keep it on. Every AI you open in the folder shares this one. You can read it and correct it, and only your own words make a rule. It has three tiers:
+
+1. **What you've told it.** How you want things done, from the day you say it.
+2. **What's true and what's going on.** Decisions, facts, bookings, who's waiting for what.
+3. **What it has come to understand.** How the two of you work, and where it keeps going wrong. [It works this one out by itself.](#it-learns-how-the-two-of-you-work)
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/three-tiers-dark.png">
+  <img src="docs/images/three-tiers.png" width="880" alt="Three tiers, each bigger than the last. One, what you've told it: “Keep my emails short, always.” Two, what's true and what's going on: the launch is on Thursday, and there's still no signed contract. Three, what it has come to understand, in your agent's words: “You tell me you're worried, and I tell you it'll be fine.” First: say what could go wrong, before anything good.">
+</picture>
+
+## Set it up
+
+Open your work folder in your AI and paste this:
 
 ```
 Set up BIMRI from https://github.com/EvolutionUnleashed/bimri in this folder.
 Follow the INSTALL.md there.
 ```
 
-Your agent does the rest in about a minute. To see it work, tell your agent something worth remembering, then ask about it in a new chat in the same folder.
+Your agent does the rest in about a minute. Your memory stays local, as plain text on your computer, with no account and no API key. To see it work, tell it something worth remembering, then ask about it in a new chat there.
 
-A line that tells an AI to follow a web page deserves a look first. It fetches one Python file, [bimri.py](bimri.py), and one page of instructions, [INSTALL.md](INSTALL.md), and you can read both before anything runs. If Python's missing, the agent asks before installing it.
+Your AI | Where to paste it
+---|---
+ChatGPT | Codex, inside the ChatGPT app
+Claude | The Code tab in the Claude app, on any paid plan
+Claude Cowork | You [open one file](INSTALL.md#claude-in-cowork) instead
+Cursor, GitHub Copilot | Their own agent, with the folder open
+Gemini | Google's Antigravity app
+Hermes, OpenClaw, others with MCP tools | Your agent, which does [one more step](INSTALL.md#openclaw-hermes-and-other-apps-that-take-mcp-tools)
 
-<details>
-<summary>Rather do it by hand?</summary>
+A line that tells an AI to follow a web page deserves a look first. It fetches one Python file, [bimri.py](bimri.py), and one page of instructions, [INSTALL.md](INSTALL.md). You can read both before anything runs, or follow the page by hand. If Python's missing, the agent asks before installing it.
 
-In the project's folder (on Windows, `python` instead of `python3`):
+[What it puts on your computer, and how to take it out](#what-it-puts-on-your-computer) · [Already have BIMRI?](#already-have-it)
 
-```
-curl -LO https://github.com/EvolutionUnleashed/bimri/releases/download/v6.0.1/bimri.py
-python3 bimri.py setup
-```
+## It learns how the two of you work
 
-Then delete the file: set-up puts its own copy in your user folder. The checksum is in SHA256SUMS on the [release page](https://github.com/EvolutionUnleashed/bimri/releases/tag/v6.0.1).
+You put something right on one job. Then it goes wrong the same way on another that has nothing to do with the first, and you'd never think to make a rule about it.
 
-</details>
+So every few days, once there's enough to go on, your agent looks back over what you've said to it, good and bad, and what it had done just before. What it finds becomes a pattern: a sentence about the two of you, and what to do first next time. Here's a made-up one:
 
-[What it puts on your computer, and how to take it out](#what-it-puts-on-your-computer)
+> **You tell me you're worried, and I tell you it'll be fine.**<br>
+> First: say what could go wrong, before anything good.
 
-**Already on version 5?** Paste the same line, and [everything you've saved comes with you](#coming-from-version-5). Nothing switches until every note has been checked against version 5, and there's a way back.
+"You" is you, and "I" is your agent. One day it's over a contract, another day over a launch.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/one-memory-dark.png">
-  <img src="docs/images/one-memory.png" width="880" alt="You say it once. BIMRI keeps it as plain text in your project's folder. Every chat you open there knows it, in Claude Code and in Codex.">
-</picture>
+It reads its patterns when a chat starts on a job, and again when you come back with changes. A new one is a guess, and your agent uses it from the first day. What you say in the chat always comes first. Now and then it tells you in a line what it's noticed, and you can answer or not.
 
-## What you'll notice
+You say | What happens
+---|---
+"Yes, that's it" | It's agreed, and the sentence stays word for word
+"Not quite, it's more that..." | Your words replace its own
+"No" | It's gone. BIMRI refuses the same words or nearly the same, and your agent is told not to bring it back in others
+"Forget that one" | It's erased, with the words of yours it came from
 
-It keeps short notes, not the chat: what you decide, how you want things done, what changes, and what comes in, such as a deadline or a booking. Your agent writes them down as it answers.
+It keeps seven at most. A better one can push out a guess, but never one you've agreed to. Once you've agreed to seven, nothing new goes in until you let one go.
+
+**If you have clients:** a project's notes only ever go to chats in that project. Patterns go to every project with BIMRI on that computer, but only the sentence and what to do about it, never your quotes. A pattern can still name a piece of work. To keep a client apart, say "switch BIMRI's patterns off for this project" in that client's folder. From then on your agent uses none there, and skips those chats when it looks back. A pattern it already has stays until you say "forget that one".
+
+"Show me my BIMRI patterns" puts them all on one page, and you can switch them off everywhere. If the folder has earlier chats, your agent offers to look back over them on the first day.
+
+## What else you'll notice
+
+Your agent writes short notes as it answers, and you never tidy or trim them.
 
 Change your mind in one chat and the others hear about it. Change one detail, and the rest of what you said still stands.
 
-Say "forget that" and it's erased, older versions included. If an instruction file or Claude's own memory still has the words, you're told where.
+Ask for something to be done once something else has happened, and it goes on a list until then. BIMRI only reminds, and never sends anything.
 
-If it's got something wrong, tell your agent, or open the file: every note says who said it, when, and what it replaced.
+Say "forget that" and it's erased from both copies BIMRI keeps, older versions included. If an instruction file or your app's own memory still has the words, you're told where.
+
+Every note says who said it, when, and what it replaced. If one's wrong, say so or open the file.
 
 ## Why the agent doesn't forget to use it
 
-If an agent has to remember to check its memory, sooner or later it won't. So Claude Code and Codex call BIMRI themselves, through hooks, which run it at set moments.
+If an agent has to remember to check its memory, sooner or later it won't. So Claude Code, Codex, Cursor, GitHub Copilot and Gemini hand it over by themselves: as a chat opens, with each message, and after a file is written.
 
-- **When a chat opens,** it gets two pages: how you want things done, and what's true now. That's about 1,000 tokens for a new memory, about 3,500 with a hundred short notes, and never more than about 15,000. The agent opens the rest when it needs it, and you never tidy or trim anything.
-- **With each message,** it gets a reminder of about 100 tokens and what changed in other chats, plus up to six lines from the memory that fit the message, never one that chat has already had. In the trials it had nothing to add on about half of all messages. It takes about half a second on a busy Windows laptop.
-- **After it writes a file,** it hears what changed elsewhere. If it then saves a note with the old version, your newer one stays on top.
+Several agents can share the same notes, whichever AI they're in. That's multi-agent memory, and when two save at the same moment, nothing is lost.
 
-A rule has to quote you. In Claude Code and Codex the quote must be one unbroken run of words you typed in this project, checked against what the app itself reported as typed. An agent's own notes are marked as the agent's, and a web page or an email is saved as from outside, never as you.
-
-Several agents can share one memory. Claude Code and Codex in the same folder read and write the same notes, and either can pick up work the other started. To keep that safe, BIMRI works as a multi-agent memory protocol: every version of a note is its own small file, never edited, so two agents saving at once lose nothing, and which note is current follows from which replaced which, never from a clock.
+It comes out of the plan you have. A look back is about 25,000 tokens, the same as having your AI read a 60-page document, every few days at most. The first one, if there are earlier chats, and one a month take more. Opening a chat takes 1,000 to 15,000, and starting a job about 1,000.
 
 ## What it puts on your computer
 
-- The program, in a `.bimri` folder in your user folder: one file, [bimri.py](bimri.py). It needs Python 3.8 or later.
-- Your notes, in a `.bimri` folder in each project, so the memory is portable: move the folder and the memory goes along. Git leaves it out, through an ignore file of its own.
+- In your user folder, a `.bimri` folder with the program and a second copy of your notes. That's a safety copy, kept apart for each project. The program needs Python 3.8 or later.
+- In that same folder, your patterns, with short quotes of yours under each. The quotes stay there. For Hermes, OpenClaw and Cowork the sentences are also on a page in the project's `.bimri`.
+- In each project, a `.bimri` folder with your notes in plain text. They're portable, because they move with the project. Git leaves them out.
 - Two lines in `CLAUDE.md` and one sentence in `AGENTS.md`.
-- Hooks in the settings of each app it finds, Cursor, GitHub Copilot and Antigravity included, with a small starter file beside them, so whichever of them you open next in that folder has the memory.
+- In each app that allows it, a few lines in its settings and a small starter file, so the app runs BIMRI at set moments.
 
-A copy of each file is kept first. Codex asks once, at set-up, whether BIMRI may run. Claude's own memory and `CLAUDE.md` work as before, and BIMRI searches that memory too without ever copying it into the project.
+It copies each file before changing it. Codex asks at set-up whether BIMRI may run, and may ask once more after an update.
 
-To take it out, tell your agent "Take BIMRI out of this folder," or run `python3 ~/.bimri/bimri.py setup --undo` there yourself. Its lines and hooks go, and your files and notes stay.
+To take it out, tell your agent "Take BIMRI out of this folder." Your files, notes and patterns stay. Delete the project's `.bimri` when you're done with the notes, and the one in your user folder once no project uses it.
 
-BIMRI itself never sends anything anywhere, and there's no network code in it. Your AI reads the notes the way it reads any other file in the folder, so they go to Claude or ChatGPT with the rest of the chat.
+BIMRI never sends anything anywhere, and has no network code. Your own AI reads the notes, so they go wherever the rest of the chat goes. The apps share the notes and patterns, and each looks back over its own chats, in folders that have BIMRI.
 
-A deploy command that would put the memory online with a site is stopped first in Claude Code, Codex, Cursor and Antigravity, and the agent is told what to do instead. Cloudflare and Vercel are covered by name. Passwords and keys it recognises are masked.
-
-## Where it works
-
-Claude Code and Codex, in their apps or on their own, have been tried with each app's own program, on Windows. Cursor, GitHub Copilot, Antigravity and Claude Cowork are built to each app's published format but not yet tried inside the apps. [Tell us how it goes.](https://github.com/EvolutionUnleashed/bimri/issues)
-
-Before each release, more than 1,300 [automatic checks](tests) run on Windows and Linux, and the real Claude Code and Codex play 18 everyday situations with it, each alone and then handing over to the other.
+A deploy command that would put the memory online with a site is stopped first in Claude Code, Codex, Cursor and Gemini, and passwords and keys it recognises are masked.
 
 ## What it can't do
 
-- **Catch every passing remark.** In our tests, a deadline mentioned on the way to a question was kept seven times out of eight. When something matters, "remember this" makes sure.
-- **Guess what you meant.** It searches by words, not by meaning.
-- **Spot every leak.** Copying the folder to a server by hand isn't noticed, and a password it doesn't recognise isn't masked.
-- **Keep a secret from somebody who has the folder.** Leave `.bimri` out when you hand a project over.
+- **Catch every passing remark.** A deadline mentioned on the way to a question was kept seven times out of eight in our tests. When it matters, say "remember this".
+- **Stop every old habit.** We had an agent do real jobs again with its patterns in front of it, and on some it made the same mistake.
+- **Work as well in every app.** In Hermes, OpenClaw and Claude Cowork the patterns are only read at the start of a chat, which is weaker.
+- **Tell two people on one login apart.** Whatever is typed there counts as yours.
+- **Keep a secret from somebody who has the folder.** Leave `.bimri` out when you hand a project over. Copying it to a server by hand isn't noticed, and a password it doesn't recognise isn't masked.
 
-## Coming from version 5
+Each release goes through more than 1,500 [automatic checks](tests). With this version, Claude Code got all 22 everyday situations right. Codex has played two of the three new ones, both right, and [not the others yet](docs/apps.md#seen-working). If we haven't tried your app, [tell us how it goes](https://github.com/EvolutionUnleashed/bimri/issues).
 
-When you paste the line, `move-in` brings every current note over, with its history and whose word it was. Each project moves separately, and if a single note wouldn't come over exactly as it is, the move stops with nothing changed. A few unsettled things may come up for a yes or no. The old store stays until you delete it, and `go-back` puts version 5 back with whatever you've saved since.
+## Already have it?
 
-The tickets, approvals and conflicts are gone. When two agents disagree, both notes stay, each with who said it and when, and what you've said yourself stands over what an agent wrote.
+**On version 6.0.1,** say "Update BIMRI from https://github.com/EvolutionUnleashed/bimri." The new version reads all your notes first. If it gets one wrong, you keep what you have. You hear about the patterns before the first look back, so you can say no.
 
-[CHANGELOG.md](CHANGELOG.md) has what changed, and version 5 is still on [its own branch](https://github.com/EvolutionUnleashed/bimri/tree/version-5).
+**On version 5,** paste the [set-up line](#set-it-up). Every note comes with you, checked before anything switches, and `go-back` undoes it.
 
-## Read more
+[INSTALL.md](INSTALL.md#from-version-5) has the steps, and [CHANGELOG.md](CHANGELOG.md) what's new.
 
-| | |
-|---|---|
-| Set it up, update it or take it out | [INSTALL.md](INSTALL.md) |
-| How it works, and why it's built this way | [docs/design.md](docs/design.md) |
-| What each app sends and takes | [docs/apps.md](docs/apps.md) |
-| Put it inside a product of your own | [docs/products.md](docs/products.md) |
-| Something's wrong, or missing | [Issues](https://github.com/EvolutionUnleashed/bimri/issues) |
+**Read more:** [how it works, and why](docs/design.md) · [inside a product of your own](docs/products.md) · [something wrong or missing](https://github.com/EvolutionUnleashed/bimri/issues)
 
 ---
 

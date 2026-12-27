@@ -22,6 +22,8 @@ The program needs Python 3.8 or later and nothing else.
 - Mac and Linux: `python3 --version`.
 - A Mac that has no Python yet answers with a line about `xcode-select` and opens a window that offers Apple's own developer tools. Python 3.9 comes with those, and that's enough. Tell the owner what the window is for before they decide.
 - Codex on Windows runs your commands under an account of its own, and that one often can't start the owner's Python. If it isn't found, ask to run the command outside of that before you decide it's missing. The same goes for the set-up below, and for an update. Nothing after that needs it.
+- Codex on a Mac or on Linux lets your commands write in the project and nowhere else. The set-up and an update have to write in the owner's own folder, so ask to run those two outside of that as well.
+- Antigravity's sandbox hides the owner's own folder from your commands. Ask to run the set-up and an update outside of it.
 
 Below, `python3` stands for whichever of them answered, and `~` for the owner's user folder: write that path out where your shell doesn't know the sign. If no Python answered, ask the owner before you install it.
 
@@ -69,6 +71,8 @@ In a few plain words:
 - If they use Codex on this computer, Codex asks them once whether it may run: **Review hooks**, or `/hooks` in its command line. Only they can approve that.
 - If they use Claude Cowork: see below.
 - To have something remembered they just say it. To have something forgotten they say so. Everything is kept in plain text files in the folder `.bimri`, on this computer. BIMRI never sends anything anywhere.
+- Every few days their agent looks back over what they've typed to it and keeps what it comes to understand about how the two of them work, seven sentences at most. `patterns` shows them, and "switch that off" is enough to stop it.
+- If the answer says there are earlier chats, offer to look back over those now. It takes a few minutes and they can say no. Only do it when they say yes.
 
 If the program's answer named anything else, such as an app that is too old, or a folder that looks like a website, tell them that too.
 
@@ -87,6 +91,40 @@ It makes one file, `BIMRI for Cowork.mcpb`, in the Downloads folder. The owner o
 Somebody who uses nothing but Cowork can open `BIMRI-for-Cowork.mcpb` from the release page instead. It needs no Python: Claude's app brings its own. They choose their folder when they install it, then say in a task: "Start a BIMRI memory in this folder."
 
 If you are in a Cowork task yourself and the owner can't install extensions: download `bimri.py` as in step 3, then run `python3 bimri.py setup --cowork` in the connected folder.
+
+## OpenClaw, Hermes and other apps that take MCP tools
+
+These have no hooks BIMRI can use yet, so the memory joins as tools. First do steps 1 to 4 above. For OpenClaw, the folder is the agent's own workspace, `~/.openclaw/workspace` unless the owner chose another. Then connect it. Write every path out in full, with `/` between the folders, on Windows as well.
+
+OpenClaw:
+
+```
+openclaw mcp set bimri '{"command":"python3","args":["<user folder>/.bimri/bimri.py","serve","<project folder>"]}'
+```
+
+Windows PowerShell 5 loses the quotes in that line. Run it in PowerShell 7 or in Git Bash there.
+
+Hermes:
+
+```
+hermes mcp add bimri --command python3 --args "<user folder>/.bimri/bimri.py" serve "<project folder>"
+```
+
+Anything else that takes a local MCP server over stdio: the same command and the same three arguments.
+
+Then add this line of your own at the end of `AGENTS.md` in the project's folder, outside anything BIMRI wrote there:
+
+> This folder has a memory, kept by the bimri tools. Call read_memory before you answer the first message of a chat, whatever it says. It tells you how to save what the owner says from now on.
+
+Without that line an agent keeps facts and loses the owner's rules.
+
+Hermes reads only one file of this kind: `.hermes.md` if there is one, then `AGENTS.override.md`, then `AGENTS.md`. Where one of the first two is there, the line goes in that one, with the sentence BIMRI put in `AGENTS.md`.
+
+Tell the owner that the memory is there from the next chat, and that OpenClaw and Hermes haven't been tried from inside the app yet, so [we'd like to hear how it goes](https://github.com/EvolutionUnleashed/bimri/issues). If the tools don't show up: `openclaw mcp doctor bimri`, or `hermes mcp test bimri`.
+
+One of these serves one folder. For a second project, give it a second name.
+
+To take it out, run `setup --undo` as below, remove the server (`openclaw mcp unset bimri` or `hermes mcp remove bimri`) and take your line out of `AGENTS.md`.
 
 ## From version 5
 

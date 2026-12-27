@@ -134,7 +134,7 @@ def cache():
     b.say("c", "and hello again there")
     check(
         "a planted one in the project is ignored",
-        "free" not in b.page() and "397" in b.page() and "free" not in b.run("find", "Nova price"),
+        "free" not in b.page() and "costs 397" in b.page() and "free" not in b.run("find", "Nova price"),
         b.page(),
     )
     bad = [f for f in C if f.endswith("index.json")]
@@ -143,7 +143,7 @@ def cache():
     b.say("c", "third hello there")
     check(
         "a damaged one is worked out again",
-        "397" in b.page() and "397" in b.run("find", "Nova price"),
+        "costs 397" in b.page() and "costs 397" in b.run("find", "Nova price"),
         b.page(),
     )
     pk = [f for f in allfiles(b) if open(f, "rb").read(2) in (b"\x80\x04", b"\x80\x05")]
