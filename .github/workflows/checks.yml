@@ -1,0 +1,89 @@
+name: Checks
+
+# Every check, on all three kinds of computer and on every Python from the oldest that works to the newest. On a Mac
+# also with the Python that Apple brings along, because that's the one most people there have. In a private copy of
+# this project the minutes are counted, so there nothing runs until somebody asks for it:
+#   gh workflow run checks.yml -f where=mac -f python=apple
+#   gh workflow run checks.yml -f where=windows -f python=3.8 -f only="cowork version5"
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      where:
+        description: "linux, windows, mac or all"
+        default: "all"
+      python:
+        description: "one version, such as 3.8, or on a Mac: apple (empty for all of them)"
+        default: ""
+      only:
+        description: "only these files or groups of checks (empty for all of them)"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.ref }}-${{ inputs.where }}-${{ inputs.python }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    if: >-
+      github.event_name == 'workflow_dispatch' && contains('linux all', inputs.where)
+      || github.event_name != 'workflow_dispatch' && !github.event.repository.private
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ${{ fromJSON(inputs.python && format('["{0}"]', inputs.python) || '["3.8", "3.9", "3.10", "3.11", "3.12", "3.13", "3.14", "3.15"]') }}
+    name: Linux, Python ${{ matrix.python }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps: &steps
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python tests/run.py $ONLY
+        shell: bash
+        env:
+          ONLY: ${{ inputs.only }}
+
+  windows:
+    if: >-
+      github.event_name == 'workflow_dispatch' && contains('windows all', inputs.where)
+      || github.event_name != 'workflow_dispatch' && !github.event.repository.private
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ${{ fromJSON(inputs.python && format('["{0}"]', inputs.python) || '["3.8", "3.12", "3.15"]') }}
+    name: Windows, Python ${{ matrix.python }}
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps: *steps
+
+  mac:
+    if: >-
+      github.event_name == 'workflow_dispatch' && contains('mac all', inputs.where)
+      || github.event_name != 'workflow_dispatch' && !github.event.repository.private
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ${{ fromJSON(inputs.python && format('["{0}"]', inputs.python) || '["apple", "3.15"]') }}
+    name: Mac, Python ${{ matrix.python }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: matrix.python != 'apple'
+        with:
+          python-version: ${{ matrix.python }}
+      - run: |
+          if [ "$WHICH" = apple ]; then run=/usr/bin/python3; else run=python; fi
+          sw_vers -productVersion; $run --version; $run tests/run.py $ONLY
+        shell: bash
+        env:
+          ONLY: ${{ inputs.only }}
+          WHICH: ${{ matrix.python }}

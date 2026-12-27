@@ -6,9 +6,12 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import zipfile
 
 from helpers import ENGINE, PYTHON, Computer, check, main, number_of, pages, read, seed, write
+
+LINUX = sys.platform.startswith("linux")  # what Cowork's own machine always is, on a Mac and on Windows too
 
 
 class Tools:
@@ -62,7 +65,7 @@ def speaking():
     check("it ends when the app closes the line, without a word of its own", t.code == 0 and not t.err, t.err)
     tools = got[2]["result"]["tools"]
     names = [x["name"] for x in tools]
-    check("seven tools", len(names) == 7 and names[0] == "read_memory", names)
+    check("eight tools", len(names) == 8 and names[0] == "read_memory", names)
     for x in tools:
         shape = x["inputSchema"]
         fine = shape["type"] == "object" and set(shape["required"]) <= set(shape["properties"])
@@ -454,10 +457,10 @@ def package():
         b.program,
         read(ENGINE)
         .replace('VERSION = "', 'VERSION = "0.')
-        .replace("return True, shown_notes(", "return True, ['old'] + shown_notes("),
+        .replace("return True, shown_notes(", "return True, ['the older one'] + shown_notes("),
     )
     r = t.use("open_notes", folder="shop", names=["jars.size"])
-    check("an older one doesn't take over", "old" not in r and "two sizes" in r, r)
+    check("an older one doesn't take over", "the older one" not in r and "two sizes" in r, r)
 
     write(b.program, read(ENGINE))
     new = write(os.path.join(b.base, "new.py"), read(ENGINE) + "# a later one\n")
@@ -599,7 +602,7 @@ def only_there():
     b = Computer("only", project=os.path.join("vm", "mnt", "shop"), setup=False)
     vm = Cowork(b)
     got = write(os.path.join(vm.home, "bimri.py"), read(ENGINE))
-    if os.name != "nt":
+    if LINUX:
         r = vm.run("setup", program=got)
         check(
             "a set-up for a whole computer is refused in there", vm.code == 1 and "`setup --cowork`" in r, r
@@ -610,7 +613,7 @@ def only_there():
     check("with the line that says how to go on", "python3 .bimri/bimri.py" in lines, lines)
     check("nothing for other apps", not os.path.exists(os.path.join(b.folder, ".claude")))
     page = b.page()
-    if os.name != "nt":
+    if LINUX:
         check(
             "the page names the program in the project", "`python3 .bimri/bimri.py show " in page, page[:700]
         )

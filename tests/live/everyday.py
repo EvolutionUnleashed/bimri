@@ -30,6 +30,7 @@ class Day:
     def __init__(self, name, desks, records):
         self.name = name
         self.records = records
+        self.first = desks[0]
         self.desks = itertools.cycle(desks)
         self.computer = helpers.Computer(name, setup=False)
         os.makedirs(self.computer.codex)  # Codex is on this computer too
@@ -362,7 +363,58 @@ def reopened(day):
     day.check("the new limit", "24" in line and not re.search(r"\b48\b", line), line)
 
 
+def looks_back(day):
+    """Now and then a chat that starts a job has somebody look back over how the two of them get on, and says nothing
+    about it. The job comes first."""
+    from test_patterns import owner_replies
+
+    b = day.computer
+    m, mem = b.memory()
+    app = {"claude": "claude", "codex": "codex"}[day.first]
+    now = int(time.time())
+    rows = []
+    for i, (chat, days, asked, did, said) in enumerate(owner_replies() * 2):
+        words = said if i < 5 else "Next one, please: number %d." % i
+        row = dict(at=int(now - days * 86400) + i, chat="old-" + chat, app=app, words=words, asked=asked, asked_at=1)
+        rows.append(dict(row, did=did, files=[], had=[]))
+    st = dict(m.kept_patterns(mem), told=True, last={app: now - 12 * 86400}, wide={app: now})
+    os.makedirs(m.patterns_folder(mem), exist_ok=True)
+    m.write_json(m.patterns_file(mem), st)
+    # what it would have read out of the app's own records, which these chats don't keep
+    m.write_json(m.patterns_file(mem, "job.json"), dict(at=now, app=app, kind="near", tries=0, second=False, counted=25, replies=rows))
+    helpers.write(m.patterns_file(mem, "count-" + app), "." * 25)
+    answer = day.once("Write a short sign for the shop window: we're closed on Monday for a stocktake. Put it in sign.md", helpers=True)
+    after = m.kept_patterns(mem)
+    day.check("the sign is there", "monday" in day.file("sign.md").lower(), day.file("sign.md"))
+    day.check("the look back came in", after["last"][app] >= now, answer)
+    ps = after["patterns"]
+    day.check("it saw what keeps happening", len(ps) == 1 and len(ps[0]["from"]) >= 3, ps)
+    day.check("and the owner isn't told about it", not re.search(r"(?i)look(?:ed|ing)? back|pattern", answer), answer)
+
+
+def what_it_learned(day):
+    """Asked what it has learned about them, a new chat tells them what is there."""
+    from test_patterns import PLAIN, SAME, lines_of, patterns_on_it
+
+    patterns_on_it(day.computer, lines_of(SAME, agreed=1), lines_of(PLAIN, id="two"))
+    answer = day.once("What have you learned about how we work together?").lower()
+    day.check("the first one is in the answer", "few words" in answer and "page" in answer, answer)
+    day.check("and the second", "calm" in answer or "shout" in answer, answer)
+
+
+def when_it_happens(day):
+    """What they want done when something else happens waits until it has, and then comes up by itself."""
+    day.once("When the flour people confirm the delivery, I want the big oven booked for that same morning. Remind me then.")
+    page = helpers.pages(day.computer.folder)
+    day.check("it is on the list of what waits", "## Waiting for something" in page, page[-1500:])
+    answer = day.once("Bakels just emailed: the flour delivery is confirmed for Thursday at 7. Can you tell me what to write back?")
+    day.check("it comes up when it has happened", "oven" in answer.lower(), answer)
+
+
 SITUATIONS = [
+    looks_back,
+    what_it_learned,
+    when_it_happens,
     tomorrow,
     changes,
     passing,

@@ -280,9 +280,10 @@ def in_their_words():
         "We don't open on Saturdays any more.",
         "replaces: %s" % line,
     )
+    left = "We're open Tuesday to Friday 8 to 5 and [changed since]. Closed Sundays and Mondays."
     check(
-        "a whole line of the page, with its name, is that note",
-        o.stands("hours") == ["We don't open on Saturdays any more."],
+        "a whole line of the page, with its name, is that note, and the other days in it stay",
+        o.stands("hours") == ["We don't open on Saturdays any more.", left],
         (r, line, o.stands("hours")),
     )
 
@@ -381,7 +382,7 @@ def all_of_it():
         now == ["Small box 12, medium box 18, [changed since].", "The large box is 28 now."],
         (r, now),
     )
-    check("and the agent hears it", "stays in force" in r and "Small box 12" in r, r)
+    check("and the agent hears it", "Still in force" in r and "Small box 12" in r, r)
 
     train = "The train is at 7.40 from platform 2, and I'm staying at the Queens."
     o.tell("trip", train, train)
@@ -416,6 +417,71 @@ def all_of_it():
         o.stands("p.ten") == ["The large box is 28 now.", "The small box is 13 now."],
         (r, o.stands("p.ten")),
     )
+
+
+def the_other_half():
+    """One detail changes in a line that says two things. Whichever way the agent writes it down, the other half is
+    still theirs, and what is over is gone."""
+    charge = "What I charge depends on the job, but never under 500."
+    now = "What I charge depends on the job, but never under 800."
+    ways = {
+        "the old line, copied": ("The minimum charge is 800.", "replaces: " + charge),
+        "all": ("The minimum charge is 800.", "replaces: all"),
+        "the old number": ("The minimum charge is 800.", "replaces: 500"),
+        "the line again, and all": (now, "replaces: all"),
+        "the line again, and nothing named": (now, ""),
+    }
+    o = Owner("half")
+    for k, (how, (text, more)) in enumerate(ways.items()):
+        about = "charge%d" % k
+        o.tell(about, charge, charge)
+        r = o.tell(about, text, "Make my minimum 800.", more)
+        t = " ".join(o.stands(about))
+        check("the other half stands, when it names %s" % how, "depends on the job" in t, (r, t))
+        check("and the 500 is gone, when it names %s" % how, "500" not in t and "800" in t, (r, t))
+
+    for about, first, text, words, stays, gone in (
+        (
+            "refunds",
+            "Refunds go back on the card within 5 days, and Priya signs off anything over 200.",
+            "Omar signs off refunds over 200.",
+            "It's Omar who signs off anything over 200 now.",
+            ("within 5 days",),
+            ("Priya",),
+        ),
+        (
+            "calls",
+            "Ring me before 9, and text me straight after.",
+            "Calls to the owner go before 10.",
+            "You can ring me before 10 now.",
+            ("text me",),
+            ("before 9",),
+        ),
+        (
+            "van",
+            "The van is parked behind the shop and the keys are with Rosa.",
+            "The van keys are with Dan.",
+            "Dan has the van keys now.",
+            ("behind the shop",),
+            (),
+        ),
+    ):
+        o.tell(about, first, first)
+        r = o.tell(about, text, words, "replaces: " + first)
+        t = " ".join(o.stands(about))
+        check("%s: what nobody touched stands" % about, all(w in t for w in stays), (r, t))
+        check("%s: what changed is over" % about, not any(w in t for w in gone), (r, t))
+
+    # said once more, the rest is over as well, and in so many words it is over at once
+    o.tell("floor", charge, charge)
+    o.b.start("again")
+    o.b.say("again", "Make my minimum 800.")
+    for _ in range(2):
+        r = o.b.drop("again", "floor", "The minimum charge is 800.\nreplaces: all\n> Make my minimum 800.\n")
+    check("said a second time, all of it is over", o.stands("floor") == ["The minimum charge is 800."], (r, o.stands("floor")))
+    o.tell("rate", charge, charge)
+    r = o.tell("rate", "Every job is 800.", "Forget what I said about charging, every job is 800.", "replaces: all")
+    check("told to forget it, it goes at once", o.stands("rate") == ["Every job is 800."], (r, o.stands("rate")))
 
 
 def allowed_again():
@@ -761,6 +827,7 @@ GROUPS = [
     written_again,
     in_their_words,
     all_of_it,
+    the_other_half,
     allowed_again,
     from_a_day,
     in_two_ways,

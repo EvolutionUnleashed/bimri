@@ -1299,7 +1299,7 @@ def closed_off():
     leave("school.md", "My daughter's school is St Aidan's.\n> my daughter's school is St Aidan's.")
     box = next(i for i in b.live() if i.startswith("box.price"))
     seen = ran("%s show %s" % (program, box))
-    check("a note it couldn't open is given", "45 euros" in seen and "couldn't be started" in seen, seen)
+    check("a note it couldn't open is given", "45 euros" in seen and "couldn't do its work" in seen, seen)
     seen = ran("%s show %s" % (program, box), came="Exit code: 0\n" + b.run("show", box))
     check("one it did open isn't given twice", seen == "", seen)
     seen = ran('%s find "gift ""box"" price"; Get-Date' % program)
@@ -1317,8 +1317,7 @@ def closed_off():
     seen = ran("%s setup --undo" % program) + ran("%s drop-old" % program) + ran("Get-ChildItem .bimri/notes")
     check("nothing else is done from here", seen == "" and os.path.isdir(b.note()), seen)
     tools = json.loads(open(A.file("codex"), encoding="utf-8").read())["hooks"]["PostToolUse"]
-    wanted = "apply_patch|Bash" if os.name == "nt" else "apply_patch"
-    check("only Windows needs a look after every command", [x["matcher"] for x in tools] == [wanted], tools)
+    check("there is a look after every command", [x["matcher"] for x in tools] == ["apply_patch|Bash"], tools)
 
 
 # a program that may write in the project and only read what lies in the owner's own folder, which is the way
@@ -1332,7 +1331,7 @@ def guard(module, name, writes):
     real = getattr(module, name)
     def guarded(p, *a, **k):
         if inside(a[0] if name in ("replace", "rename") else p) and writes(a, k):
-            raise PermissionError(1, "Operation not permitted", str(p))
+            raise OSError(int(os.environ.get("REFUSED_WITH") or (30 if sys.platform.startswith("linux") else 1)), "refused", str(p))
         return real(p, *a, **k)
     setattr(module, name, guarded)
 guard(builtins, "open", lambda a, k: set(a[0] if a else k.get("mode", "r")) & set("wax+"))

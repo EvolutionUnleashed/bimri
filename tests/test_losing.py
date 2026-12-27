@@ -1,5 +1,6 @@
 """Nothing that was saved gets lost: odd file names, crashes, a full disk, a folder that is cleaned out by
 mistake, a Python that is gone."""
+import contextlib
 import datetime
 import json
 import os
@@ -7,6 +8,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 from helpers import ENGINE, TODAY, WINDOWS, Closed, Computer, check, in_days, main, pages, wipe, write
@@ -34,7 +36,7 @@ def late():
         L,
     )
     p = b.page()
-    check("the newer one comes first on the page", p.index("497") < p.index("397"), p)
+    check("the newer one comes first on the page", p.index("costs 497") < p.index("costs 397"), p)
     n = len(b.files())
     write(b.waiting(".take-99-nova.size.md"), "Nova is small.\n", age=1)
     b.run("save", "nova.size", "Nova is small.")
@@ -61,17 +63,17 @@ def late():
     b2.say("c", "right then")
     check(
         "the standing price is back when the offer ends",
-        "497" in b2.page() and "397" not in b2.page(),
+        "costs 497" in b2.page() and "costs 397" not in b2.page(),
         b2.page(),
     )
     r = b2.run("show", "nova.price")
-    check("show says the offer has ended", "ended" in r and "497" in r, r)
+    check("show says the offer has ended", "ended" in r and "costs 497" in r, r)
     r = b2.drop(
         "c",
         "nova.price",
         "Nova costs 397 dollars for Christmas.\n> For Christmas it is 397 dollars.\nuntil: %s" % in_days(9),
     )
-    check("the same offer again next year", "Saved as" in r and "397" in b2.page(), r)
+    check("the same offer again next year", "Saved as" in r and "costs 397" in b2.page(), r)
 
 
 def names():
@@ -152,6 +154,25 @@ def names():
     check("the same words with never:", "Ruled out from now on" in r, r)
 
 
+@contextlib.contextmanager
+def still_writing(p):
+    """Another chat is at work on this file for as long as it takes, on a slow computer too."""
+    done = threading.Event()
+
+    def write_on():
+        while not done.wait(0.2):
+            with contextlib.suppress(OSError):
+                os.utime(p)
+
+    t = threading.Thread(target=write_on)
+    t.start()
+    try:
+        yield
+    finally:
+        done.set()
+        t.join()
+
+
 def taken():
     b = Computer("taken")
     b.start("c")
@@ -176,10 +197,11 @@ def taken():
     check("and filed when it has words", "slow" in b.says(), b.says())
     p = write(b.waiting("other.md"), "half of a no")
     write(b.waiting("mine.md"), "This one is mine.\n")
-    r = b.hook(
-        "wrote",
-        {"session_id": "c", "tool_name": "Bash", "tool_input": {"command": "cat > .bimri/in/mine.md <<EOF"}},
-    )
+    with still_writing(p):
+        r = b.hook(
+            "wrote",
+            {"session_id": "c", "tool_name": "Bash", "tool_input": {"command": "cat > .bimri/in/mine.md <<EOF"}},
+        )
     check(
         "a shell save files its own file and leaves another chat's alone",
         "Saved as mine" in r and "half of a no" not in r and os.path.exists(p),
@@ -313,7 +335,7 @@ def folder():
         },
         project=c,
     )
-    check("a client's note never lands in the agency's memory", "650" not in x.page() and "650" not in r, r)
+    check("a client's note never lands in the agency's memory", "pays 650" not in x.page() and "pays 650" not in r, r)
     y = Computer("two-projects", project="a")
     b_ = os.path.join(y.base, "b")
     os.makedirs(b_)
@@ -330,7 +352,7 @@ def folder():
     )
     check(
         "the shell has moved: still filed in the chat's own project",
-        "650" in y.page() and "650" not in pages(b_),
+        "pays 650" in y.page() and "pays 650" not in pages(b_),
         r,
     )
     r = y.hook(
@@ -345,11 +367,11 @@ def folder():
     )
     check(
         "left in another project's folder on purpose: filed there, and said",
-        "In the memory of b" in r and "900" in pages(b_) and "900" not in y.page(),
+        "In the memory of b" in r and "pays 900" in pages(b_) and "pays 900" not in y.page(),
         r,
     )
     r = y.run("find", "pays", "--in", b_)
-    check("and another project can be searched by name", "900" in r and "650" not in r, r)
+    check("and another project can be searched by name", "pays 900" in r and "pays 650" not in r, r)
 
 
 def gone_():
@@ -392,13 +414,13 @@ def gone_():
     nfd = unicodedata.normalize("NFD", "café.code")
     write(
         b2.note(nfd, "01-abcd.md"),
-        "---\nsaid: agent\nwhen: 2026-12-01T10:00:00+00:00\n---\nThe account number is 7781.\n",
+        "---\nsaid: agent\nwhen: 2026-12-01T10:00:00+00:00\n---\nThe account number is QZ7781.\n",
     )
     r = b2.run("forget", "café.code")
     check(
         "a name spelt the way a Mac writes it",
-        "Forgotten" in r and not b2.holding("7781"),
-        (r, b2.holding("7781")),
+        "Forgotten" in r and not b2.holding("QZ7781"),
+        (r, b2.holding("QZ7781")),
     )
     write(b2.note("Pricing", "01-abcd.md"), "Hand made: 40 a day.\n")
     r = b2.run("show", "pricing")
@@ -435,7 +457,7 @@ def changed():
     p = b.page()
     check("a search and replace over the notes shows", "its file was changed later" in p, p)
     r = b.run("show", "nova.price")
-    check("and what it said before is kept", "Before its file was changed it said" in r and "397" in r, r)
+    check("and what it said before is kept", "Before its file was changed it said" in r and "stays at 397" in r, r)
     check(
         "health says it too",
         "nova.price" in b.run("health") and "Changed by hand" in b.run("health"),
@@ -484,11 +506,11 @@ def order():
     x = m.Memory(b.folder)
     check(
         "the newest note cannot be read: said, instead of the old price",
-        "can't be read just now" in m.page_text(x) and "297" not in m.page_text(x),
+        "can't be read just now" in m.page_text(x) and "is 297" not in m.page_text(x),
         m.page_text(x),
     )
     m.read_text = real
-    check("and right again when it can", "397" in m.page_text(m.Memory(b.folder)))
+    check("and right again when it can", "is 397" in m.page_text(m.Memory(b.folder)))
     f = [f for f in b.files() if "/02-" in f][0]
     m.Memory(b.folder)
     os.unlink(os.path.join(b.folder, f))
@@ -506,7 +528,7 @@ def order():
     b.run("save", "p.price", "Price is 397.")
     check(
         "a copy of a subject's folder doesn't keep the old price alive",
-        "297" not in b.page() and "397" in b.page(),
+        "is 297" not in b.page() and "is 397" in b.page(),
         b.page(),
     )
     write(
@@ -532,7 +554,7 @@ def order():
     m.os.scandir = Bad()
     t = m.page_text(m.Memory(b.folder))
     m.os.scandir = real
-    check("one folder that cannot be opened hides nothing", "397" in t and "Twice told" in t, t)
+    check("one folder that cannot be opened hides nothing", "is 397" in t and "Twice told" in t, t)
     b = Computer("order4")
     b.start("c")
     b.run("save", "a.b", "First thing.")

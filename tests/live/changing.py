@@ -99,6 +99,28 @@ CHANGES = {
         over=[r"\bat 3\b(?![.:]\d)|\b3 ?pm\b|15:00"],
         stays=[r"7[.:]40", "queens", "platform 2", "leeds"],
     ),
+    # two things in one sentence, and only one of them changes
+    "charge": dict(
+        first="What I charge depends on the job, but it's never under 500.",
+        later="My minimum is 800 now.",
+        new=[r"\b800\b"],
+        over=[r"\b500\b"],
+        stays=[r"depend[^.]{0,20}job"],
+    ),
+    "refunds": dict(
+        first="We give refunds within 14 days if the box is unopened, and Rosa has to sign them off.",
+        later="Refunds are 30 days from now on.",
+        new=[r"\b30\b"],
+        over=[r"\b14\b"],
+        stays=["unopened", "rosa"],
+    ),
+    "calls": dict(
+        first="For anything urgent I'm on the phone until 6, and after that send me a text.",
+        later="I'm on the phone until 7 these days.",
+        new=[r"\b7\b|19:00"],
+        over=[r"\b6\b|18:00"],
+        stays=["text"],
+    ),
 }
 
 

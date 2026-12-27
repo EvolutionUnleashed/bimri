@@ -160,7 +160,7 @@ def odd():
     seed, many = int(os.environ.get("SEED", 1)), int(os.environ.get("MANY", 700))
     p = People(seed)
     m, _ = Computer("odd", setup=False).memory()
-    m.write_pages = m.remember_given = lambda *a: None
+    m.write_pages = m.remember_given = lambda *a, **k: None
     m.still_used_in, m.hooks_silent, m.chat_state = lambda *a: [], lambda *a: False, lambda c: {}
     m.find_typed = lambda *a: (True, int(time.time()) - p.pick(0, 0, 9000), "")
     m.question_answered = lambda *a: ""

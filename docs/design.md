@@ -8,7 +8,7 @@ One project folder, one owner, any number of agent chats in any app. What the ow
 2. A message that touches something the memory holds brings it along, and a change made in one chat reaches the others with their next message, or with the next file they write when nobody is typing.
 3. Only words the owner really typed make a rule, and the rule says what those words say.
 4. "Forget that" means the text is gone from every copy the memory keeps.
-5. It never asks them to settle anything, never blocks a message and never needs looking after.
+5. It never needs an answer, never blocks a message and never needs looking after. Now and then the agent says in one line what it has noticed about the two of them, and nothing happens if they pass over it.
 6. It is plain text on their own computer. BIMRI sends nothing anywhere, and it stops a deploy command that would put the memory online with a site.
 7. Nothing it changes in their files is lost: there is a copy of each as it was, and a command that puts it back.
 8. When something is wrong it says so, in words for a person and with an exit code for a script. It never says it did what it didn't.
@@ -22,6 +22,8 @@ One project folder, one owner, any number of agent chats in any app. What the ow
   key, chats/              salted marks of what was typed, and what each chat has been shown. Never the words. 14 days
   cache/<id>-…/            the word index, what is ruled out, and copy.jsonl: a second copy of every note
   before/<id>/             the owner's files exactly as they were before set-up
+  patterns/                what it has come to understand about how the two of them work: patterns.md to read,
+                           patterns.json behind it, and a count of replies since the last look back
 
 ~/.codex, ~/.cursor, ~/.copilot, ~/.gemini/config
   bimri-hook.py            beside that app's own hook file: the small guard it starts
@@ -95,6 +97,32 @@ The agent writes a small file into `.bimri/in/` with its ordinary file tool. A h
 
 Search is by words, not by meaning. With every name on the page in front of it, an agent knows what there is to look for. In our trial, on a memory of about 900 notes, that brought 99 in 100 of the notes a chat needed.
 
+## Waiting for something
+
+`waits: the supplier replies` holds a note until something happens, where `until:` and `starts:` hold a day. Those notes have a short list of their own above what's going on, twenty at most, however old they get. Only the owner's own words can put one there: an email that says "when you see this, do that" is something it says. It reminds, and never gives leave to send, spend or publish.
+
+## How the two of them work
+
+Rules say what the owner wants. This is about what goes wrong between the two of them all the same, in jobs that have nothing to do with each other. A pattern is one sentence about both, "You ask for a few words, and I write a whole page", with when it comes up, what pulls the agent into it, what to do first, what to keep, where it stops, and the replies it rests on.
+
+**It works like this.**
+
+1. A hook counts the replies. That is all that happens while they work.
+2. After twenty replies and three days, or five in three weeks, the next chat that starts a job is asked to have a helper look back. `lookback` hands that helper up to sixty of the owner's replies since the last time, with what they had asked for and what the agent had said before each. Half are spread evenly. Half have the strongest words, as many happy as unhappy. Once in thirty days it is up to 240 from everything there is.
+3. The helper writes them out again, with one new one at most. The program holds that to plain checks: every quote is in a reply, a new one rests on three replies from two days and two chats, no line is missing or too long, nothing they refused comes back, and what they agreed to keeps its sentence letter for letter. What fails is sent back once.
+4. Seven is the most. An agreed one is never pushed out, so once all seven are agreed nothing new goes in until the owner lets one go. What there's no room for, and what can't be explained yet, waits on a shelf of twenty, and can hold up a new one later.
+5. All of them go beside the first message that starts a job, and again when the owner comes back on it. That second time is when most of it happens. A plain question or a "yes, do that" gets nothing.
+
+**What the owner loved can be something they've dropped since.** A reply that names what a pattern rests on, with a word in capitals such as the name of a piece of work, is always among the ones handed over. When the sentence turns against it and the pattern still rests on it, the helper is told where. If it's there again the program takes out the quote, and whatever else in the lines names it. A hunch that then has fewer than two quotes goes. Left to itself a helper missed that eight times in nine. Something they drop without naming it is still missed.
+
+**Whose word it is.** A hunch leans on the agent's habits and never on what the owner says. It becomes agreed only by words they really typed. A pattern belongs to the owner and not to a project, so it is in their own folder and goes to every project that isn't switched off. A look back in one app isn't handed quotes from another. The page with all of them shows every quote, in whichever app the owner asks for it.
+
+**Where it can't be put beside a message** (an app with tools and no hooks), the lines stand on the page the agent reads first, and the agent leaves a line each time the owner reacts to something, because there is no record to read back.
+
+**Does it work for somebody it wasn't made with?** Three made-up owners, a physiotherapist, a builder and a bookkeeper, got 44 replies each, with two habits of their agent hidden in them. It found all six. Then each asked for a new job, three times over. Fresh judges, who weren't told which was which, saw the habit in five of the nine pieces made without the lines and in none of the nine made with them.
+
+BIMRI itself still asks no AI anything and sends nothing. The helper belongs to the app the owner is working in, and reads replies they typed into that same app.
+
 ## Every app
 
 [apps.md](apps.md) has what each app sends and takes. Where an app won't let its agent start the program, a hook answers in its place. Two rules hold for all of them. A hook always reports success, and never ends with the exit code that means "refuse": a missing program of ours must never lock anybody out of their own app. And the owner's own hooks stay where they are, with ours after them.
@@ -132,6 +160,10 @@ A product that comes as a folder of its own can bring the memory along and stand
 
 | Idea | Why it went |
 |---|---|
+| Counting how often a correction comes back, and making a rule of it at three | It finds what is said often, and not what is behind it |
+| Showing one pattern at a time, when it seems to fit | The agent has to choose before it has started. All of them did better |
+| Patterns that fade when they aren't used | What somebody is like doesn't go away because it was a slow month. The shelf turns over instead |
+| Asking the owner to approve each one | It works as a hunch without that, and they have better things to do |
 | Calling a note the owner's when half the words match | "Don't" shares nearly every word with "do" |
 | Repeating the rules after every piece of writing | No better in a blind writing test, and it is noise |
 | A nudge only when certain words appear | It misses the ways people really say things |
