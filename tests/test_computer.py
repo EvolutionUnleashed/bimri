@@ -156,7 +156,7 @@ def far_away():
     b.run("health")
     told = dict(json.loads(read(folders)), took=30, full=time.time() - 9 * 86400)
     write(folders, json.dumps(told))
-    by_hand = os.path.join(b.folder, next(x for x in b.files() if "n3" in x))
+    by_hand = os.path.join(b.folder, next(x for x in b.files() if "/box.n3/" in x))
     text = read(by_hand).replace("blue", "green")
     with open(by_hand, "r+b") as f:  # changed in its place: the folder looks the same as before
         f.write(text.encode("utf-8"))
@@ -228,6 +228,8 @@ def versions():
     b.run("save", "boxes", "Gift boxes cost 5.")
     r = b.run("update", new, number.upper())
     check("the published file goes in", r.startswith("Updated from") and installed() == "6.98.0", r)
+    named = re.search(r"Now run `(.+?) setup` once in the project's folder", r)
+    check("and it says what comes next", named and "bimri.py" in named.group(1), r)
     old, _ = made("6.0.0-dev.1", "old.py")
     b.run("setup", program=old)
     check("setting up with an older one doesn't bring it back", installed() == "6.98.0")

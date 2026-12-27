@@ -71,7 +71,7 @@ In a few plain words:
 - If they use Codex on this computer, Codex asks them once whether it may run: **Review hooks**, or `/hooks` in its command line. Only they can approve that.
 - If they use Claude Cowork: see below.
 - To have something remembered they just say it. To have something forgotten they say so. Everything is kept in plain text files in the folder `.bimri`, on this computer. BIMRI never sends anything anywhere.
-- Every few days their agent looks back over what they've typed to it and keeps what it comes to understand about how the two of them work, seven sentences at most. `patterns` shows them, and "switch that off" is enough to stop it.
+- Every few days their agent looks back over what they've typed to it and keeps what it comes to understand about how the two of them work, seven sentences at most. `patterns` shows them, and "switch that off" is enough to stop it. If the answer says it's still switched off in this folder, tell them that instead. If it says nothing about it, leave this out.
 - If the answer says there are earlier chats, offer to look back over those now. It takes a few minutes and they can say no. Only do it when they say yes.
 
 If the program's answer named anything else, such as an app that is too old, or a folder that looks like a website, tell them that too.
@@ -155,7 +155,7 @@ python3 ~/.bimri/bimri.py update "<the new bimri.py>" <its number in SHA256SUMS>
 
 The new version is tried on every memory on the computer first. If one note reads differently, nothing changes. The version before it is kept, and the answer says how to put it back.
 
-After the update, run `setup` once in the project's folder, in case the new version sets up something the old one didn't.
+After the update, run `setup` once in the project's folder, in case the new version sets up something the old one didn't. The extension for Cowork carries its own list of tools. Where the owner uses that, make it again with `cowork` and have them open the new file. Somebody who uses nothing but Cowork opens the new `BIMRI-for-Cowork.mcpb` from the release page, and that's the whole update.
 
 ## Take it out
 

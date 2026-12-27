@@ -8,7 +8,7 @@ import os
 import re
 import time
 
-from helpers import ENGINE, VERSION5, Computer, check, main, read, write
+from helpers import ENGINE, Computer, check, main, put_in_version5, read, write
 
 
 def save(b, chat, name, quote, says="", rule=False):
@@ -53,7 +53,7 @@ def days():
     today = datetime.date.today()
     on = lambda n: today + datetime.timedelta(days=n)
     saturday = on((5 - today.weekday()) % 7 or 7)
-    sixth = next(on(n) for n in range(2, 40) if on(n).day == 6)
+    sixth = next(on(n) for n in range(1, 40) if on(n).day == 6)
     a_day = datetime.timedelta(days=1)
     monday = on(7 - today.weekday())
     sixths = {on(n).weekday() for n in range(-31, 63) if on(n).day == 6}
@@ -134,15 +134,9 @@ def with_version5(name, text):
     """A project with version 5's memory in it, holding one note."""
     b = Computer(name, setup=False)
     old = os.path.join(b.folder, "bimri-engine.py")
-    install = lambda: b.run(
-        "install", "--target", b.folder, program=os.path.join(VERSION5, "bimri-engine.py")
-    )
-    said = install()
+    put_in_version5(b.folder, b.env)
     got = b.run("get", "--key", "launch.status", "--json", program=old)
-    if not got.startswith("{"):  # version 5 gives up on a computer with too much to do
-        said += "\n" + got + "\n" + install()
-        got = b.run("get", "--key", "launch.status", "--json", program=old)
-    assert got.startswith("{"), said + "\n" + got
+    assert got.startswith("{"), got
     seen = json.loads(got)["token"]
     assert seen.endswith(":absent"), seen
     asked = dict(tier="2", key="launch.status", text=text, request="review1", observed=seen, source="agent")

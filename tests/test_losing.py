@@ -126,7 +126,11 @@ def names():
             "Tea at four.\nrule: Yes",
             "Tea at four.\n- rule: yes",
             "Tea at four.\n**rule**: yes",
+            "Tea at four.\n**Rule:** yes",
+            "Tea at four.\n* **rule: yes**",
             "Tea at four.\nrule: true",
+            "Tea at four.\nkind: rule",
+            "Tea at four.\n**Kind:** Rule",
         )
     ):
         b.say("c", "Always have tea at four.")
@@ -136,6 +140,12 @@ def names():
             b.live()[re.search(r"Saved as (\S+):", r).group(1)]["kind"] == "rule",
             r,
         )
+    r = b.drop("c", "tea.shop", "The tea shop closes at five.\nkind: fact")
+    n = [(n["kind"], n["text"]) for n in b.live().values() if n["about"] == "tea.shop"]
+    check("and so is a fact", n == [("fact", "The tea shop closes at five.")], (n, r))
+    r = b.drop("c", "tea.kinds", "Two are left.\nkind: green\n")
+    n = [n["text"] for n in b.live().values() if n["about"] == "tea.kinds"]
+    check("a line that only looks like it stays in the text", n == ["Two are left.\nkind: green"], (n, r))
     r = b.drop("c", "email.bob", "Bob wrote on Monday.\nabout: the invoice\nfrom: 5pm to 6pm he is out\n")
     n = [n for n in b.live().values() if n["about"] == "email.bob"]
     check(
@@ -143,6 +153,14 @@ def names():
         n and "about: the invoice" in n[0]["text"] and "from: 5pm" in n[0]["text"],
         r,
     )
+    b.say("c", "The big box costs 21 now.")
+    b.say("c", "Send the order when Marta replies.")
+    b.run("save", "big.box", "The big box costs 18.")
+    r = b.drop("c", "big.box", "The big box costs 21.\n> The big box costs 21 now.\n**replaces:** The big box costs 18.\n")
+    check("what is over, in bold letters", "costs 18" not in b.page() and "costs 21" in b.page() and "**" not in b.page(), r)
+    r = b.drop("c", "order", "Send the order when Marta replies.\n> Send the order when Marta replies.\n**Waits:** Marta replies\n")
+    n = [n for n in b.live().values() if n["about"] == "order"]
+    check("and what something waits for", n and n[0]["waits"] == "Marta replies" and "**" not in n[0]["text"], (r, n))
     b.run("save", "x.done", "Call the printer.", chat="c")
     r = b.drop("c", "x.done", "Call the printer.\ndone: yes")
     check("the same words with done: yes", "Call the printer" not in b.page(), r)

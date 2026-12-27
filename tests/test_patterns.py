@@ -2,6 +2,7 @@
 message, how a chat is read back, what may go in, and how the owner settles one."""
 import json
 import os
+import random
 import re
 import time
 from unittest.mock import patch
@@ -24,7 +25,7 @@ def lines_of(sentence, **other):
         stops="they ask for all of it",
     )
     p.update(id=re.sub(r"\W+", "", sentence)[-6:], agreed=0, raised=0)
-    p["from"] = [dict(at=int(time.time()) - 9 * DAY, chat="old", app="claude", did="wrote a long one", words="just the one line", note="")]
+    p["from"] = [dict(at=int(time.time()) - 9 * DAY, chat="old", app="claude", did="wrote a long one", words="just the one line", note="", project="p")]
     return dict(p, **other)
 
 
@@ -138,6 +139,44 @@ def switched():
     check("taking it out of the last one says where they are", os.path.join(b.home, "patterns") in r, r)
 
 
+def a_part_of_it():
+    """A client's folder that is only a part of the project. Switched off in there, it would hit all of the project."""
+    b = Computer("part")
+    m, mem = b.memory()
+    nova = os.path.join(b.folder, "clients", "nova")
+    os.makedirs(nova)
+    patterns_on_it(b, lines_of(SAME))
+    slashes = lambda p: p.replace("\\", "/")
+    before = state_of(b)
+    b.start("c", cwd=nova, project=nova)
+    for act in ("off", "on"):
+        r = b.run("patterns", act, "here", cwd=nova, chat="c")
+        named = re.search(r"Nothing was changed\. (.+) is part of (.+) and has no memory of its own", r)
+        well = named and os.path.samefile(named.group(1), nova) and os.path.samefile(named.group(2), b.folder)
+        check("said in there, it changes nothing and says why (%s)" % act, well and state_of(b) == before, r)
+        check("and what would do it for that folder alone", ("setup --own" in r) == (act == "off"), r)
+    r = b.run("patterns", "off", "here", "--in", nova)
+    check("the same when the agent only names the folder", "Nothing was changed" in r and state_of(b) == before, r)
+    tree = os.path.join(b.folder, ".claude", "worktrees", "june")
+    told = os.path.join(b.folder, ".git", "worktrees", "june")
+    write(os.path.join(told, "gitdir"), os.path.join(tree, ".git") + "\n")
+    write(os.path.join(tree, ".git"), "gitdir: %s\n" % slashes(told))
+    inside = os.path.join(tree, "clients", "nova")
+    os.makedirs(inside)
+    parts = {tree: "", b.folder: "", nova: nova, inside: inside, b.base: ""}
+    got = {p: m.part_of_it(mem, p) for p in parts}
+    check("a worktree is all of the project, and the client's folder in it is a part again", got == parts, got)
+    r = b.run("patterns", "off", "here", cwd=inside)
+    check("so said in there, nothing is changed either", "Nothing was changed" in r and state_of(b) == before, r)
+    r = b.run("patterns", "off", "here", "--in", "nova", cwd=os.path.dirname(nova))
+    check("nor when the folder is named from the one above it", "Nothing was changed" in r and state_of(b) == before, r)
+    b.run("setup", "--own", cwd=nova)
+    r = b.run("patterns", "off", "here", cwd=nova)
+    check("with a memory of its own it counts for that folder, and names it", state_of(b)["off"] == [m.project_id(nova)] and slashes(nova) in r, r)
+    r = b.run("patterns", "off", "here")
+    check("and in the project's own folder for the project", mem.id in state_of(b)["off"] and slashes(b.folder) + ":" in r, r)
+
+
 def settled():
     """Yes, no, forget, and a better way to put it."""
     b = Computer("settled")
@@ -228,7 +267,7 @@ def looking_back():
         b.say("00000000-0000-0000-0000-00000000000" + chat, "Write a line for the open day poster.")
     r = b.run("lookback", "--app", "claude")
     check("and then it reads those", "I only wanted one line" in r and "Hide the scales" in r, r[-1500:])
-    check("newest things have their day", re.search(r"\[\d+\] \d+ [A-Z][a-z]{2}, chat \d", r), r[-1500:])
+    check("newest things have their day", re.search(r"\[\d+\] \d+ [A-Z][a-z]{2}( \d{4})?, chat \d", r), r[-1500:])
 
     def hand_in(text):
         return b.drop("now", "look-back", text)
@@ -241,7 +280,7 @@ def looking_back():
     check("with all three under it, however they were set apart", len(st["patterns"][0]["from"]) == 3, st["patterns"])
     check("and `lookback done` says so", "It's in" in b.run("lookback", "done"), "")
     check("as a hunch", not st["patterns"][0]["agreed"], st["patterns"])
-    check("and the owner isn't bothered with it", "Say nothing" in r, r)
+    check("and the owner isn't bothered with it", "needs no mention" in r, r)
     check("the file is gone from the way in", not os.path.exists(b.waiting("look-back.md")), "")
     check("nothing of it became a note", not b.live(), b.live())
     check("the count starts again", m.replies_since(mem, "claude") == 0, m.replies_since(mem, "claude"))
@@ -290,6 +329,185 @@ def held_back():
     hand_in(NEW_ONE % quotes())
     names = {p["sentence"] for p in state_of(b)["patterns"]}
     check("and with seven agreed ones nothing new goes in", names == {p["sentence"] for p in full}, names)
+
+
+def laid_out():
+    """What a pattern rests on is read in every layout an agent may write it in, and never half of it."""
+    b = Computer("laid-out")
+    m, mem = patterns_on_it(b, last={"claude": 1})
+    rows = (
+        ("23 Dec", "wrote a verse for the card", "I only wanted one line"),
+        ("25 Dec", "put a story on the flyer", "It was only the price"),
+        ("27 Dec", "wrote a page about Fridays", "Just the day, please"),
+    )
+    each = lambda way='%s, %s, "%s"': [way % r for r in rows]
+    on_lines = lambda way='%s, %s, "%s"': "\n" + "\n".join(each(way))
+    for name, text in (
+        ("one after the other", "; ".join(each())),
+        ("with dots between them", " \u00b7 ".join(each())),
+        ("with nothing between them", " ".join(each())),
+        ("a line each", on_lines()),
+        ("a line each, the first beside the word", "\n".join(each())),
+        ("with empty lines between them", "\n" + "\n\n".join(each())),
+        ("with a dash", on_lines('- %s, %s, "%s"')),
+        ("with a number", "\n" + "\n".join("%d. %s" % (i + 1, x) for i, x in enumerate(each()))),
+        ("the day in bold", on_lines('- **%s**, %s, "%s"')),
+        ("the day and its colon in bold", on_lines('**%s:** %s: "%s"')),
+        ("the day between brackets", on_lines('(%s) %s, "%s"')),
+        ("the day with its year, as they read it in January", on_lines('%s 2026, %s, "%s"')),
+        ("the weekday too", on_lines('Wed %s, %s: "%s"')),
+        ("with long dashes", on_lines("%s \u2014 %s \u2014 \u201c%s\u201d")),
+        ("the app too", on_lines('%s in Claude Code, %s, "%s"')),
+        ("in a table", on_lines('| %s | %s | "%s" |')),
+    ):
+        got = m.read_look_back(NEW_ONE % text)[0][0]["from"]
+        check(name, [x[:2] for x in got] == [r[1:] for r in rows], got)
+    got = m.read_look_back(NEW_ONE % on_lines('%s, %s, "%s" (went right)'))[0][0]["from"]
+    check("what came of it stays with its own", [x[2] for x in got] == ["went right"] * 3, got)
+    got = m.read_look_back(NEW_ONE % '\n23 Dec, wrote a verse\n25 Dec, put a story on the flyer, "It was only the price"')[0][0]["from"]
+    check("one without their words doesn't take the next one's", [x[:2] for x in got] == [rows[1][1:]], got)
+
+    now = int(time.time())
+    row = lambda i, days, chat, w: dict(at=now - days * DAY + i, chat=chat, app="claude", words=w, asked="x", asked_at=1, did="y", files=[], had=[])
+    replies = [row(1, 8, "a", "I only wanted one line"), row(2, 6, "b", "It was only the price"), row(3, 4, "c", "Just the day, please")]
+
+    def hand_in(text, tries=0):
+        j = dict(at=now, app="claude", kind="near", tries=tries, second=False, counted=3, replies=replies)
+        m.write_json(m.patterns_file(mem, "job.json"), j)
+        return m.LookBack(mem, "claude").file(text)
+
+    r = hand_in(NEW_ONE % "three replies, as you saw")
+    check("when none can be read, the agent hears how to write one", "none could be read" in r and "14 Dec, what I'd done" in r, r)
+    r = hand_in(NEW_ONE % quotes(sep="\n"))
+    st = state_of(b)["patterns"]
+    check("a line each, it goes in at the first try, with all of them", "1 new" in r and len(st[0]["from"]) == 3, (r, st))
+    hand_in(NEW_ONE.replace("count the words", "count the words first") % "the same as before", tries=1)
+    st = state_of(b)["patterns"]
+    check("one that's made better keeps what it rests on", "first" in st[0]["move"] and len(st[0]["from"]) == 3, st)
+    for _ in range(2):
+        hand_in(NEW_ONE % quotes().replace(", wrote", " in Claude Code, wrote"))
+    st = state_of(b)["patterns"]
+    check("and the app's name never gets into what was done", [q["did"][:5] for q in st[0]["from"]] == ["wrote", "put a", "wrote"], st)
+
+    patterns_on_it(b, lines_of(PLAIN, id="one", agreed=1), last={"claude": 1})
+    loud = "**%s**\nComes up when: a letter goes out.\nFirst move: take the loudest word out.\nKeep: how calm they are.\nWhere it stops: the last day of a sale.\nFrom: as before.\n\n"
+    r = hand_in(loud % PLAIN + NEW_ONE.replace("page.**", "page.** (new)") % quotes())
+    st = {p["sentence"]: p for p in state_of(b)["patterns"]}
+    check("a new one never writes over the one above it", len(st) == 2 and "loudest" in st[PLAIN]["move"], (r, st))
+    check("nor takes away what that one rests on", st[PLAIN]["agreed"] and len(st[PLAIN]["from"]) == 1, st)
+    r = hand_in(loud % PLAIN + (NEW_ONE % quotes()).replace("**You ask for a few words, and I write a whole page.**\n", ""))
+    check("and one without its sentence is sent back", "no sentence I can find" in r, r)
+    r = hand_in("Can't explain yet\n\nThe order\n")
+    check("nothing new is an answer too", "0 changed, 0 new" in r and len(state_of(b)["patterns"]) == 2, r)
+
+
+def dressed_up():
+    """Agents put a heading, a number or bold letters round things. Whatever they choose, the two patterns come out
+    whole, each with its own lines and nothing of the other's."""
+    b = Computer("dressed-up")
+    m, mem = b.memory()
+    one = """**%s**
+Comes up when: something short is asked for
+The pull: more of it feels like more care
+First move: count the words
+Keep: what has to be in it
+Where it stops: when they ask for all of it
+From: 23 Dec, wrote a verse, "I only wanted one line"; 25 Dec, put a story on it, "It was only the price"
+"""
+    end = """
+Can't explain yet
+- 14 Dec, wrote a sign: "Hide nothing"
+
+The order
+%s
+%s
+"""
+    whole = "\n".join((one % SAME, one % PLAIN, end % (SAME, PLAIN)))
+    lines = ("something short is asked for", "count the words", "what has to be in it", "when they ask for all of it")
+
+    def read_as(text):
+        found, aside, order = m.read_look_back(text)
+        return [p["sentence"] for p in found], [[p.get(k) for k in ("when", "move", "keep", "stops")] for p in found], [len(p["from"]) for p in found], len(aside), order
+
+    right = ([SAME, PLAIN], [list(lines)] * 2, [2, 2], 1, [SAME, PLAIN])
+    named = lambda way, text=whole: re.sub(r"(?m)^(Comes up when|The pull|First move|Keep|Where it stops|From): ", way, text)
+    round_it = lambda way, text=whole: re.sub(r"(?m)^\*\*(.+)\*\*$", way, text)
+    for name, text in (
+        ("as it was asked for", whole),
+        ("numbered", whole.replace("**You ask", "1. **You ask").replace("**You're", "2. **You're")),
+        ("the number in bold too", whole.replace("**You ask", "**1. You ask").replace("**You're", "**2. You're")),
+        ("as headings", round_it(r"### \1")),
+        ("as headings in bold", round_it(r"## **\1**")),
+        ("without bold letters", round_it(r"\1")),
+        ("between quotes", round_it('**\u201c\\1\u201d**')),
+        ("marked as new", round_it(r"**\1** (new)")),
+        ("with the words it was described in", round_it(r"**The sentence.** \1")),
+        ("under a heading each", round_it("### Pattern 1\n**\\1**")),
+        ("an empty line after it", round_it("**\\1**\n")),
+        ("over two lines", whole.replace("words, and I write", "words,\nand I write", 1).replace("customers, and I", "customers,\nand I", 1)),
+        ("its lines in bold", named(r"**\1:** ")),
+        ("its lines with a dash, in bold", named(r"- **\1**: ")),
+        ("its lines in italics", named(r"*\1:* ")),
+        ("its lines with a long dash", named("\\1 \u2014 ")),
+        ("all of it quoted", re.sub(r"(?m)^(?=.)", "> ", whole)),
+        ("the last two parts as headings", whole.replace("Can't explain", "## Can't explain").replace("The order", "## The order, the most useful one first")),
+        ("the last two parts in bold", whole.replace("Can't explain yet", "**Can\u2019t explain yet:**").replace("The order", "**The order:**")),
+        ("the order numbered, in bold", whole.replace("\n%s\n%s\n" % (SAME, PLAIN), "\n1. **%s** (agreed)\n2. **%s**\n" % (SAME, PLAIN))),
+        ("Windows line ends", whole.replace("\n", "\r\n")),
+        ("words before and after", "Here is what I found.\n\n" + whole + "\n---\n"),
+        ("a line that goes on with the order", whole.replace("The pull: more of it feels", "The pull: keeping\nthe order, as they gave it, feels")),
+    ):
+        got = read_as(text)
+        check(name, got == right, [(x, y) for x, y in zip(got, right) if x != y])
+
+    got = read_as(whole.replace("**%s**\n" % PLAIN, ""))
+    check("lines without a sentence never go over the pattern before", got[:3] == ([SAME], [list(lines)], [2]), got)
+    got = read_as(whole.replace("Can't explain yet", "## Left over"))
+    check("what's under another heading is no part of the one above", got[2] == [2, 2], got)
+    for name, sentence in (
+        ("a sentence that ends on a quoted word keeps it whole", 'You ask "why", and I answer "how"'),
+        ("a number and a quote in one don't make it a source", 'You ask for 10 words, and I say "a hundred" is better.'),
+        ("nor does a date", "You tell me 14 March matters, and I write as if it didn't."),
+        ("one in another language", "Du bittest um ein Wort, und ich schreibe eine Seite."),
+    ):
+        got = read_as(whole.replace(SAME, sentence))
+        check(name, got[0][0] == sentence and got[4][0] == sentence and got[1:4] == right[1:4], got)
+    got = read_as(whole.replace("**\nComes", "**\nIt's what you meant when you said I overdo it.\nComes"))
+    check("a line that explains it doesn't take its place", got == right, got)
+    for name, way in (("German", "%s, %s, \u201e%s\u201c; "), ("French", "%s, %s, \u00ab %s \u00bb ; "), ("Japanese", "%s, %s, \u300c%s\u300d; ")):
+        rows = way % ("23. Dez" if name == "German" else "23 Dec", "a verse", "one line") + way % ("25 d\u00e9c", "a story", "the price")
+        got = m.read_look_back(one % SAME + "\n" + (one % PLAIN).split("From:")[0] + "From: " + rows)[0][1]["from"]
+        check("quote marks and days as they are in %s" % name, [x[:2] for x in got] == [("a verse", "one line"), ("a story", "the price")], got)
+
+    nl = "\u00b6"  # where a line ends
+    ways = [
+        [y.replace(nl, "\n") for y in z.split("|")]
+        for z in (
+            "**%s**|1. **%s**|**1. %s**|### %s|## **%s**|%s|2) %s|**%s** (new)|**%s** \u2014 new|__%s__|**The sentence.** %s|> **%s**|### Pattern 1\u00b6**%s**|**%s**\u00b6",
+            "%s: %s|**%s:** %s|**%s**: %s|*%s:* %s|- %s: %s|- **%s:** %s|   %s: %s|%s:\u00b6%s|%s \u2014 %s|> %s: %s|#### %s: %s",
+            '%s, %s, "%s"; |%s, %s, "%s" |%s, %s, "%s"\u00b6|- %s, %s, "%s"\u00b6|- **%s**, %s, "%s"\u00b6|(%s) %s, "%s"\u00b6|%s 2026, %s, "%s"; |'
+            'Wed %s, %s: "%s"\u00b6|* %s \u2014 %s \u2014 \u201c%s\u201d\u00b6|- **%s, %s, "%s"**\u00b6|%s, %s, "%s" (went right)\u00b6',
+            "Can't explain yet|## Can't explain yet|**Can't explain yet:**|> Can't explain yet",
+            "The order|## The order|**The order:**|## The order, most useful first",
+            "%s|1. %s|- %s|1. **%s**|- %s (new)|> 2. %s",
+        )
+    ]
+    from_ = [("23 Dec", "wrote a verse", "I only wanted one line"), ("25 Dec", "put a story on it", "It was only the price")]
+    luck, wrong = random.Random(6), []
+    for _ in range(1000):
+        head, under_it, row, aside, order, each = [luck.choice(w) for w in ways]
+        text = ""
+        for sentence in (SAME, PLAIN):
+            text += head % sentence + "\n" + "\n".join(under_it % x for x in zip(("Comes up when", "First move", "Keep", "Where it stops"), lines)) + "\n"
+            text += under_it % ("From", "\n" * luck.randrange(2) + "".join(row % r for r in from_).strip()) + "\n" * luck.choice((1, 2))
+        text += '%s\n- 14 Dec, wrote a sign: "Hide nothing"\n\n%s\n%s\n%s\n' % (aside, order, each % SAME, each % PLAIN)
+        if read_as(text) != right:
+            wrong.append((head, under_it, row, aside, order, each))
+    check("nor in a thousand mixes of all that", not wrong, (len(wrong), wrong[:3]))
+
+    began = time.time()
+    m.read_look_back(one % SAME + "- 24 Dec" + " " * 6000 + 'wrote "a page" about it ' * 200)
+    check("and no text makes it slow", time.time() - began < 20, time.time() - began)
 
 
 def stale():
@@ -384,6 +602,10 @@ def when_due():
     check("with twenty and three days", due(3.1, 20) == "near", "")
     check("or five in three weeks", due(22, 5) == "near", "")
     check("once a month over everything", due(4, 60, wide=31) == "wide", "")
+    left_alone = lambda app: dict(last={"claude": 1}, told=True, wide={}, since={}, asked=dict(app=app, tries=3, at=time.time() - 3 * 3600))
+    write(m.patterns_file(mem, "count-claude"), "." * 25)
+    check("an app that never does it isn't asked all day", not m.look_back_due(mem, left_alone("claude"), "claude"), "")
+    check("and holds up no other", m.look_back_due(mem, left_alone("cowork"), "claude") == "near", "")
     patterns_on_it(b, last={"claude": int(time.time() - 4 * DAY)}, wide={"claude": int(time.time())})
     write(m.patterns_file(mem, "count-claude"), "." * 25)
     r = b.say("one", "Write the sign for the window.")
@@ -401,11 +623,51 @@ def erased():
     p = lines_of(SAME)
     p["from"].append(dict(p["from"][0], words="My sister Petra owes us 300 pounds"))
     patterns_on_it(b, p, shelf=[dict(p["from"][0], words="Petra owes us 300 pounds")])
+    m, mem = b.memory()  # and in an app that keeps no record of its chats it was left for the next look back
+    for said in ("My sister Petra owes us 300 pounds", "Fine.", "Lovely sign!"):
+        m.leave_reaction(mem, "asked: a letter\ndid: wrote to them\nsaid: " + said, "cursor", "", "", mem.root)
     b.say("c", "forget what I said about Petra")
     r = b.run("forget", "petra", "forget what I said about Petra", chat="c")
     check("no pattern still quotes it", "Petra" not in json.dumps(state_of(b)), r)
+    waiting = [x["words"] for x in json.loads(read(m.patterns_file(mem, "left.json")))]
+    check("what waited for the next look back is gone, and nothing else with it", waiting == ["Fine.", "Lovely sign!"], waiting)
     left = [x for x in b.holding("300 pounds") if "claude-config" not in x]
     check("and nothing else here does", not left, left)
+
+
+def on_their_pages():
+    """In a folder that no app with hooks has been in the lines stand on the page itself. No hook looks at that page, so
+    it's written the moment something changes, wherever that was."""
+    b = Computer("their-pages")
+    bakery = b.folder_beside("bakery")
+    page = lambda: read(os.path.join(bakery, ".bimri", "page.md"))
+    b.start("c")
+    m, mem = b.memory()
+    m.change_patterns(mem, lambda st: st.update(patterns=[lines_of(SAME, id="one"), lines_of(PLAIN, id="two")]))
+    check("what is understood in one folder is on the page of the other", SAME in page() and PLAIN in page(), page())
+    check("and not where a hook brings it", SAME not in b.page(), b.page())
+    b.say("c", "No, that first one isn't true at all")
+    b.run("patterns", "no", "1", "No, that first one isn't true at all", chat="c")
+    check("what they've refused is gone from there", SAME not in page() and PLAIN in page(), page())
+    b.run("patterns", "off")
+    check("switched off everywhere, there is none", PLAIN not in page(), page())
+    b.run("patterns", "on")
+    check("and on again they're back", PLAIN in page(), page())
+
+    whole, older = m.write_pages, []
+
+    def slow(root, *a, **k):
+        """One chat is about to write the page, and before it does another switches it all off."""
+        if older or not os.path.samefile(root, bakery):
+            return whole(root, *a, **k)
+        whole(root, *a, **k)
+        older.append(page())
+        b.run("patterns", "off")
+        return write(os.path.join(bakery, ".bimri", "page.md"), older[0])
+
+    with patch.object(m, "write_pages", slow):
+        m.change_patterns(mem, lambda st: st["patterns"].append(lines_of(SAME, id="one")))
+    check("of two changes at the same moment the later one stands there", SAME in older[0] and SAME not in page(), page())
 
 
 def waiting_for():
@@ -439,7 +701,23 @@ def waiting_for():
     check("with nothing waiting there is no list", "Waiting for something" not in n.page(), n.page())
 
 
-GROUPS = [beside, switched, settled, looking_back, held_back, stale, who_typed, codex_in_the_app, when_due, erased, waiting_for]
+GROUPS = [
+    beside,
+    switched,
+    a_part_of_it,
+    settled,
+    looking_back,
+    held_back,
+    laid_out,
+    dressed_up,
+    stale,
+    who_typed,
+    codex_in_the_app,
+    when_due,
+    erased,
+    on_their_pages,
+    waiting_for,
+]
 
 if __name__ == "__main__":
     main(GROUPS)

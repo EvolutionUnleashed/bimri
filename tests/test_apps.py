@@ -391,6 +391,43 @@ def antigravity():
     one("antigravity")
 
 
+def left_behind():
+    """Cursor and Copilot keep no record of who typed what. There the agent leaves their reply itself, and a look back
+    reads those."""
+    for a in ("cursor", "copilot"):
+        b = Computer("left-" + a, setup=False)
+        A = Apps(b, a)
+        b.run("setup", program=ENGINE)
+        name = a.capitalize()
+        say = lambda m: text_in(A.fire(a, MSG[a], ev(a, b, "chat-1234-abcd", "message", prompt=m)))
+
+        def leaves(text):
+            p = os.path.join(b.folder, ".bimri", "in", "reaction.md")
+            write(p, text)
+            return text_in(A.fire(a, WROTE[a], ev(a, b, "chat-1234-abcd", "wrote", path=p, text=text)))
+
+        A.fire(a, START[a], ev(a, b, "chat-1234-abcd", "start"))
+        r = say("Write a sign for the shop door with the hours on it.")
+        check(name + ": nothing to leave at the start of a job", "reaction.md" not in r, r[-500:])
+        first, second = "Far too long, I only wanted the hours on it.", "Better, but you've lost the Sunday hours."
+        r = say(first)
+        check(name + ": when they come back on it, the agent is asked to leave what they said", "reaction.md" in r, r[-700:])
+        r = leaves("asked: a sign with the hours\ndid: wrote eight lines about the shop\nsaid: %s\n" % first)
+        check(name + ": it is kept", "Kept for the next look back" in r, (r, A.raw, A.err))
+        say(second)
+        r = leaves("- **Asked:** a shorter sign\n- **Did:** took a line out\n- **Said:** \u201c%s\u201d\n" % second)
+        check(name + ": in bold as well", "Kept for the next look back" in r, (r, A.raw, A.err))
+        r = leaves("asked: a sign\ndid: wrote it\nsaid: I love every single line of it, thank you.\n")
+        check(name + ": but no words they never typed", "aren't the owner's words" in r, r)
+        r = leaves("asked: a sign\ndid: wrote it\n")
+        check(name + ": nor a reply without a reply in it", "needs a line `said:`" in r, r)
+        check(name + ": and none of it became a note", not b.live(), b.live())
+        m, mem = b.memory()
+        m.change_patterns(mem, lambda st: st["last"].update({a: int(time.time()) - 12 * 86400}))
+        r = b.run("lookback", "--app", a)
+        check(name + ": a look back reads them", first in r and second in r and "took a line out" in r, r[-1200:])
+
+
 def theirs():
     """What the owner had in those files is theirs."""
     b = Computer("app-theirs", setup=False)
@@ -430,15 +467,7 @@ def theirs():
     check(
         "after an update of Python ours is put right where it stood, so nothing else has to be "
         "approved again",
-        [
-            (
-                "hi" in json.dumps(x),
-                now in [y.get("command") for y in x["hooks"]],
-                "later" in json.dumps(x),
-            )
-            for x in g
-        ]
-        == [(True, False, False), (False, True, False), (False, False, True)],
+        [[y.get("command") for y in x["hooks"]] for x in g] == [["echo hi"], [now], ["later one"]],
         g,
     )
     two = os.path.join(b.base, "second")
@@ -1380,6 +1409,7 @@ GROUPS = [
     cursor,
     copilot,
     antigravity,
+    left_behind,
     theirs,
     edges,
     lawbook,

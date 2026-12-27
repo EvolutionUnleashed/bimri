@@ -465,6 +465,18 @@ def big():
     check("a big page with a picture inside it: %.1f s" % took, quick and "package" in said[0], said)
     r = x.wrote("c", "site/build.py", "title='The Gold Package'")
     check("a ruled-out word in a program that builds a page", '"Package" is in it' in r, r)
+    where = os.path.join(x.folder, "flyer.md")
+    fine, bad = "A day of help for one person.", "A day of help, as a package."
+    several = (
+        ("Claude Code", "", dict(tool_name="MultiEdit", tool_input=dict(file_path=where, edits=[dict(old_string="a", new_string=fine), dict(old_string="b", new_string=bad)]))),
+        ("Copilot", "copilot", dict(toolName="edit", toolArgs=json.dumps(dict(path=where, edits=[dict(old_str="a", new_str=fine), dict(old_str="b", new_str=bad)])))),
+        ("Antigravity", "antigravity", dict(toolCall=dict(name="edit_file", args=dict(Path=where, ReplacementChunks=[dict(TargetContent="b", ReplacementContent=bad)])))),
+    )
+    m, mem = x.memory()
+    for app, short, event in several:
+        ev = m.read_event(short, "wrote", dict(event, session_id="s-" + app, cwd=x.folder))[0]
+        r = m.ruled_on(mem, ev, where)
+        check("and in one of several edits at once, in %s" % app, '"package" is in it' in r, (r, ev))
 
 
 def shell():

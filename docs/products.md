@@ -22,7 +22,7 @@ python -I <somewhere>/bimri.py setup --mine --kept-by Fern --command ".fern/mem"
 | Can it read everything? | `selfcheck <home>` | it answers in JSON: `version`, `notes`, `current`, `page` |
 | How is it doing? | `health --json` | the exit code is 0 |
 
-The first two copy the program into `BIMRI_HOME` themselves, so they can be run from wherever the new file lies. When one of these doesn't go through, nothing has changed, and the answer says why. The version is the line `VERSION = "6.0.1"` near the top of the file.
+The first two copy the program into `BIMRI_HOME` themselves, so they can be run from wherever the new file lies. When one of these doesn't go through, nothing has changed, and the answer says why. The version is the line that starts with `VERSION =`, near the top of the file.
 
 ## What it leaves to you
 

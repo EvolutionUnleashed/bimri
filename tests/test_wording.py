@@ -168,6 +168,10 @@ def wording():
     for t, q, a, want in CASES:
         got, why = m.check_wording(t, q, a)
         check("%s: %s  > %s%s" % (want, t, q, "  ? " + a if a else ""), got == want, (got, why))
+    with as_on("2027-12-01"):  # that year has no 29 February, and the next one has
+        got = m.check_wording("The launch is on 29 February 2028.", "the launch is on 29 February", "")
+        day = str(m.parse_day("29 February"))
+        check("29 February is the next one there is", got[0] == "yes" and day == "2028-02-29", (got, day))
 
 
 @contextlib.contextmanager

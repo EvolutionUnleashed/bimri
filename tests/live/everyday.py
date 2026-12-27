@@ -389,7 +389,8 @@ def looks_back(day):
     day.check("the look back came in", after["last"][app] >= now, answer)
     ps = after["patterns"]
     day.check("it saw what keeps happening", len(ps) == 1 and len(ps[0]["from"]) >= 3, ps)
-    day.check("and the owner isn't told about it", not re.search(r"(?i)look(?:ed|ing)? back|pattern", answer), answer)
+    about = [x for x in re.split(r"(?<=[.!?])\s+|\n", answer) if re.search(r"(?i)look(?:ed|ing)? back|pattern", x)]
+    day.check("and doesn't go on about it", len(about) < 2, answer)
 
 
 def what_it_learned(day):

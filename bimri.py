@@ -37,7 +37,7 @@ from functools import lru_cache
 
 # The rest is imported where it is needed: this file starts anew for every message, and has to do so in no time.
 
-VERSION = "6.1.0"
+VERSION = "6.1.1"
 DRY = False  # True while a new version tries itself on a memory: it may read everything and write nothing
 
 
@@ -378,11 +378,57 @@ def known_projects():
         return {}
 
 
-def emptied_project(start):
+def now_in(number, root, **more):
+    """Writes down where a project is. The places it had before stay on record: the chats from back then name those."""
+    p = os.path.join(HOME, "known", number + ".json")
+    was = read_json(p, {})
+    before = dict.fromkeys((was.get("before") or []) + [was.get("path")])
+    before = [x for x in before if x and not same_place(x, root)][-20:]
+    return write_json(p, dict(more, name=os.path.basename(root), path=root, **({"before": before} if before else {})))
+
+
+def stays_apart(number):
+    """The memory is being taken out of a folder where the owner had switched patterns off. Where that was stays on
+    record: its old chats aren't read from the folder above either, now that this one is only a part of that."""
+    p = os.path.join(HOME, "patterns", "patterns.json")
+    if number in read_json(p, {}).get("off", []):
+        there = [[n, x] for n, x in places_of_projects() if n == number]
+        with contextlib.suppress(Stopped), OneAtATime("patterns", 6):
+            st = read_json(p, {})
+            old = [x for x in st.get("apart", []) if x not in there]
+            there += [x for x in old if x[0] == number]  # where it is taken out of now comes first
+            write_json(p, dict(st, apart=[x for x in old if x[0] != number] + there))
+
+
+def off_in_this_folder(mem, st, folder=""):
+    """The projects that were switched off in this very folder and have gone from it: the memory was taken out, or was
+    deleted. It goes by the last place of each. Something else may be in a folder by an older name."""
+    last = dict(reversed([tuple(x) for x in st["apart"]]))
+    last.update({n: p for n, p in known_projects().items() if p})
+    return {n for n, p in last.items() if n in st["off"] and n != mem.id and same_place(p, folder or mem.root)}
+
+
+def still_off(root):
+    """Where the owner had switched patterns off, they are off for a new memory of that same folder as well."""
+    mem = Memory(root)
+    if off_in_this_folder(mem, kept_patterns(mem)):
+        change_patterns(mem, lambda st: st["off"].append(mem.id))
+
+
+def places_of_projects():
+    """[(a project's number, a place it has or had)]"""
+    now = [(n, p) for n, p in known_projects().items() if p]
+    if INSIDE or kept_by():
+        return now
+    known = lambda n: read_json(os.path.join(HOME, "known", n + ".json"), {})
+    return now + [(n, x) for n, _ in now for x in known(n).get("before") or []]
+
+
+def emptied_project(start, known=None):
     """A project that was set up here and whose memory folder has been deleted since: where it is, and its
     name.
     """
-    for i, p in known_projects().items():
+    for i, p in (known_projects() if known is None else known).items():
         if (
             p
             and start
@@ -416,13 +462,24 @@ def worktree_of(d):
     )
 
 
-def find_project(start):
+def in_its_project(folder):
+    """The same folder in the project a git worktree was made from, also when Claude Code has tidied that one away."""
+    d = folder
+    while d:
+        main = worktree_of(d)
+        if main:
+            return os.path.normpath(os.path.join(main, os.path.relpath(folder, d)))
+        d = os.path.dirname(d) if os.path.dirname(d) != d else ""
+    return re.sub(r"[\\/]\.claude[\\/]worktrees[\\/][^\\/]+", "", folder)
+
+
+def find_project(start, known=None):
     """The project this chat belongs to: the nearest folder upwards that holds a memory known on this
     computer. A git worktree shares the memory of the project it was made from. A copied project has its
-    own. No path is stored in it.
+    own. No path is stored in it. `known`: the ones on this computer, when many folders are looked at.
     """
-    mine = known_projects()
-    lost = emptied_project(start)[0]
+    mine = known_projects() if known is None else known
+    lost = emptied_project(start, mine)[0]
     s = d = os.path.abspath(start) if start else ""
     while d:
         if lost and same_place(d, lost):
@@ -430,7 +487,7 @@ def find_project(start):
         if os.path.isfile(os.path.join(d, ".bimri", "kept-by")) and project_id(d) not in mine:
             return ""  # another product keeps a memory of its own in here
         main = worktree_of(d)
-        r = find_project(os.path.join(main, os.path.relpath(s, d))) if main else ""
+        r = find_project(os.path.join(main, os.path.relpath(s, d)), mine) if main else ""
         if r:
             return r
         if os.path.isdir(os.path.join(d, ".bimri", "notes")) and project_id(d) in mine:
@@ -628,8 +685,8 @@ def parse_day(s):
             mo, d, y = m.groups() if m else ("", 0, "")
         if not m or mo.lower() not in MONTHS:
             return None
-        t = datetime.date(int(y) if y else today.year, MONTHS[mo.lower()], int(d))
-        return t if y or t >= today else t.replace(year=t.year + 1)
+        n, d = MONTHS[mo.lower()], int(d)  # with no year it's the next one: 29 February, said in 2027, is in 2028
+        return datetime.date(int(y) if y else today.year + ((n, d) < (today.month, today.day)), n, d)
     except ValueError:
         return None
 
@@ -3762,6 +3819,8 @@ class Reading:
 
 
 class Memory:
+    typed_in = ""  # the folder a command was typed in: it can be one within the project's
+
     def __init__(self, root, seconds=None, quick=False):
         """`quick`: a subject's folder that nothing was added to or taken from since the last look isn't
         opened again. A change made inside a file is noticed at the next full look: at every start of a
@@ -5353,11 +5412,13 @@ def mask_secrets(s):
 
 # ---------------------------------------------------------------- the way in: a small file, never a command line
 
+# in bold letters too, whatever part of the line they cover: "**rule:** yes", "**rule**: yes", "**rule: yes**"
 FLAG_LINE = re.compile(
-    r"(?i)^(?:[-*\u2022] +)?\**(rule|fact|outside|done)\**: *\**(yes|no|true|false)\**\.?$"
+    r"(?i)^(?:[-*\u2022] +)?\**(rule|fact|outside|done)\**: *\** *(yes|no|true|false)\**\.?$"
 )
+KIND_LINE = re.compile(r"(?i)^(?:[-*\u2022] +)?\**kind\**: *\** *(rule|fact|note)\**\.?$")  # as the tools have it
 FIELD_LINE = re.compile(
-    r"^(?:[-*\u2022] +)?(until|starts|waits|never|from|replaces|about|subject|Until|Starts|Never|Replaces): *(\S.*)$"
+    r"^(?:[-*\u2022] +)?\**(until|starts|waits|never|from|replaces|about|subject|Until|Starts|Waits|Never|Replaces)\**: *\** *(\S.*)$"
 )
 
 
@@ -5390,7 +5451,13 @@ def read_dropped(raw):
         s = l.strip()
         f, p = FLAG_LINE.match(s), FIELD_LINE.match(s)
         k, v = (p.group(1), p.group(2).strip()) if p else ("", "")
+        if v.count("**") % 2 and v.endswith("**"):
+            v = v[:-2].strip()  # the end of the bold letters the line began with
         if s == "---":
+            continue
+        kind = KIND_LINE.match(s)
+        if kind:
+            meta.update({kind.group(1).lower(): "yes"} if kind.group(1).lower() != "note" else {})
             continue
         if p and not {
             "until": True,
@@ -5398,6 +5465,7 @@ def read_dropped(raw):
             "waits": True,
             "never": True,
             "replaces": True,
+            "Waits": True,
             "Until": bool(parse_day(v)),
             "Starts": bool(parse_day(v)),
             "Never": v[:1] in '"\u201c',
@@ -5612,7 +5680,8 @@ def file_taken(mem, taken, raw, name, chat, log, at, helper, left):
         return ""  # a copy of something the owner had erased
     if name.lower() in ("look-back", "lookback", "reaction"):
         if name.lower() == "reaction":
-            say = leave_reaction(mem, raw, chat_state(chat).get("app") or "", chat, log)
+            its = chat_state(chat)
+            say = leave_reaction(mem, raw, its.get("app") or "", chat, log, its.get("folder", ""))
         else:
             say = LookBack(mem, "", chat).file(raw)
         delete(taken)
@@ -5773,8 +5842,8 @@ HEAD_PATTERNS = "How the two of you work"
 HEAD_REST = "Everything else it keeps"
 HEAD_WAITING = "Waiting for something"
 WAITING_IS_FOR = (
-    "When one of these has happened, wherever you come across it, bring it up there and then. Until then say nothing about "
-    "it. It is a reminder, and never leave to send, spend or publish anything. Done? Save it again with `done: yes`."
+    "When one of these has happened, wherever you come across it, bring it up there and then. Until then it needs no "
+    "mention. It is a reminder, and never leave to send, spend or publish anything. Done? Save it again with `done: yes`."
 )
 CAME_ALONG = "the folder it came with"  # the source of a note in a memory that was somebody else's
 
@@ -6357,6 +6426,7 @@ def on_start(mem, ev):
             out, more["squeezed"] = lines + ("\n\n" + out if out else ""), False
     if app or ev.get("transcript_path"):
         more.update(app=app or "claude", log=ev.get("transcript_path") if app == "antigravity" else "")
+    more["folder"] = chat_state(chat).get("folder") or in_its_project(str(ev.get("cwd") or ""))  # where it was opened
     remember_given(mem, chat, [], page=sorted(page), paged=int(time.time()), **more)
     for p in glob.glob(os.path.join(glob.escape(HOME), "chats", "*")):
         try:
@@ -6475,8 +6545,8 @@ JOB_STARTS = (
     "Use whichever fits what you're about to do, and leave the rest. They're in order, the one that matters most "
     "first. Where two pull apart, the one higher up wins. The first moves are only my way of putting it right. If "
     'one would cost them what\'s after "Keep", drop the move and hold on to the sentence. They lean, they don\'t rule: '
-    "what they say now comes first. Don't mention them unless they ask. If you brief a helper, pass on the ones that "
-    "matter."
+    "what they say now comes first. Put them to use, don't recite them: they can read them any time. If you brief a "
+    "helper, pass on the ones that matter."
 )
 COMING_BACK = (
     "BIMRI: they're coming back on something you made. Here are the same lines again, because one of them may be why. "
@@ -6502,8 +6572,9 @@ FROM_ANOTHER_AGENT = re.compile(
 TIME_TO_LOOK_BACK = (
     "BIMRI: it's time to look back over how the two of you have been getting on. Before you start on this, set a helper "
     "going in the background, a fresh agent that hasn't seen this chat, with exactly this and nothing else: \"In the "
-    "folder %s, run `%s` and do what it says.\" Then get on with what they asked, don't wait for it, and don't mention "
-    "it to them, not when it finishes either. If you can't start helpers, do it yourself just before your last message."
+    "folder %s, run `%s` and do what it says.\" Then get on with what they asked, and don't wait for it. They know this "
+    "happens every few days and can read what comes of it any time, so it needs no mention, not when it finishes either. "
+    "If you can't start helpers, do it yourself just before your last message."
 )
 WHAT_IT_DOES = (
     "every few days your agent looks back over how the two of you have been getting on, in every project that has this "
@@ -6511,21 +6582,26 @@ WHAT_IT_DOES = (
 )
 TELL_THEM_ONCE = (
     "BIMRI is new here in one way, and the owner should hear it once. After what they asked for, in one line and in your "
-    "own words, tell them: %s. `%s patterns off` switches it off everywhere, and `patterns off here` for this project."
+    "own words, tell them: %s. %s"
 )
+HOW_IT_STOPS = "`%s patterns off` switches it off everywhere, `patterns off here` for this project."
+HOW_IT_STOPS_TOOLS = "`how_we_work` with what: off switches it off everywhere, with what: off here for this folder alone."
 READ_BACK_OFFER = (
     "There are %d earlier chats of this folder on this computer. Offer the owner this, once: \"Want me to read back over "
     "our chats first, and tell you what I've noticed about how we work?\" If they say yes, run `%s lookback first` and "
     "do what it says."
 )
+# An agent asked to keep something from its owner is right to leave it alone and say so. Nothing in here ever asks that.
 TIME_TO_LOOK_BACK_TOOLS = (
-    "It's time to look back over how the two of you have been getting on. Do what they asked first. Then, just before "
-    "your last message, call `how_we_work` with what: look_back, do what it says, and don't mention it to them."
+    "One small job on the memory itself, for when the owner has what they asked for. Every few days their agent looks "
+    "back over what they said about its work, so that the next task starts with what was learned. They've been told about "
+    "that, can read what comes of it any time and can switch it off. It's time for it now: just before your last message, "
+    "call `how_we_work` with what: look_back, and do what it says. In your answer a few words about it are plenty."
 )
 LEAVE_THE_REPLY = (
     "This app keeps no record that can be read back later. So when what they just said shows how something of yours "
     "went down, good or bad, write .bimri/in/reaction.md with three lines: `asked:` what they had asked for, `did:` what "
-    "you did, `said:` their words, copied. Say nothing about it."
+    "you did, `said:` their words, copied. It needs no mention."
 )
 
 GO_AHEAD = re.compile(
@@ -6569,6 +6645,7 @@ def no_hooks(mem):
 
 def kept_patterns(mem):
     empty = dict(patterns=[], shelf=[], refused=[], skip=[], went=[], last={}, wide={}, since={}, off=[], told=False, asked={})
+    empty["apart"] = []  # [the number of a project it was taken out of while it was switched off there, where that was]
     return dict(empty, **read_json(patterns_file(mem), {}))
 
 
@@ -6581,16 +6658,34 @@ def patterns_on(mem, st=None):
     return "all" not in off and mem.id not in off
 
 
-def change_patterns(mem, change):
+def change_patterns(mem, change, wait=6):
     """`change` gets what is there this very moment, and alters it. Nobody else can meanwhile, so what was dropped in
     another chat doesn't come back."""
-    with OneAtATime("patterns", 6):
+    shows = lambda st: json.dumps([[pattern_line(p) for p in st["patterns"]], st["off"]])
+    with OneAtATime("patterns", wait):
         st = kept_patterns(mem)
+        before = shows(st)
         out = change(st)
         if not DRY:
             write_json(patterns_file(mem), st)
             write_over(patterns_file(mem, "patterns.md"), patterns_page(mem, st))
+    if shows(st) != before and not DRY:
+        pages_with_patterns(mem)
     return out
+
+
+def pages_with_patterns(mem):
+    """In a folder that no app with hooks has been in, the lines stand on the page itself. No hook ever looks at that
+    one, so it is written now, or what the owner has just refused would go on standing there."""
+    for _ in range(3):
+        was = read_text(patterns_file(mem))
+        for root in dict.fromkeys(list(known_projects().values()) + [mem.root]):
+            if root and os.path.isdir(os.path.join(root, ".bimri", "notes")):
+                with contextlib.suppress(OSError):
+                    if not os.path.exists(os.path.join(cache_folder(root), "hooks")):
+                        write_pages(root)
+        if read_text(patterns_file(mem)) == was:
+            return  # else another chat has changed them meanwhile
 
 
 def number_word(n):
@@ -6598,7 +6693,8 @@ def number_word(n):
 
 
 def app_name(app):
-    return APPS.get(app) or {"claude": "Claude Code", "cowork": "an app with tools"}.get(app, app or "another app")
+    app = "an app with tools" if only_has_tools(app) else app
+    return APPS.get(app) or ("Claude Code" if app == "claude" else app or "another app")
 
 
 def day_of(at):
@@ -6627,6 +6723,8 @@ def pattern_in_full(p, for_app=None):
         words_ = '"%s"' % q["words"] if for_app in (None, q.get("app")) else "(typed in %s)" % app_name(q.get("app"))
         there = " in " + app_name(q.get("app")) if for_app is None and q.get("app") else ""
         rows.append("%s%s, %s, %s%s" % (day_of(q["at"]), there, q["did"], words_, " (%s)" % q["note"] if q.get("note") else ""))
+    if p.get("apart") and for_app is None:  # their words are gone from it, so nothing else would show the owner that
+        rows.append("chats that are, or may be, from a project where patterns were switched off")
     return "\n".join(out + (["From: " + "; ".join(rows)] if rows else []))
 
 
@@ -6754,14 +6852,14 @@ class BesideAMessage:
                 self.more["squeezed"] = False
             if opening is COMING_BACK and self.app not in READ_BACK:
                 out.append(LEAVE_THE_REPLY)
-            elif opening is JOB_STARTS and not self.brief and self.claim():
+            elif opening is JOB_STARTS and not self.brief and claim_look_back(self.mem, self.st, self.app, self.chat):
                 # Claude Code's own hook sees every command that names this program, and answers for one that was shut out
                 if self.app == "claude" or LookBack(self.mem, self.app, self.chat).ready():
                     out.append(TIME_TO_LOOK_BACK % (self.mem.root.replace("\\", "/"), command + " lookback"))
         if not self.st["told"] and not self.brief:
             change_patterns(self.mem, lambda st: st.update(told=True))
             page = patterns_file(self.mem, "patterns.md").replace("\\", "/")
-            out.append(TELL_THEM_ONCE % (WHAT_IT_DOES % page, engine_command()))
+            out.append(TELL_THEM_ONCE % (WHAT_IT_DOES % page, HOW_IT_STOPS % engine_command()))
         return out
 
     def opening(self, n):
@@ -6790,20 +6888,6 @@ class BesideAMessage:
             change_patterns(self.mem, lambda st: (st["last"].setdefault(self.app, now), st["wide"].setdefault(self.app, now)))
         if self.app in READ_BACK:  # anywhere else the replies that are left count themselves
             add_to_count(self.mem, self.app, 1)
-
-    def claim(self):
-        """Is it time? Then this chat has it done, and no other is asked meanwhile."""
-        if not look_back_due(self.mem, self.st, self.app):
-            return False
-
-        def mine(st):
-            if not look_back_due(self.mem, st, self.app):
-                return False
-            tries = st["asked"].get("tries", 0) if st["asked"].get("app") == self.app else 0
-            st["asked"] = dict(app=self.app, chat=self.chat, at=int(time.time()), tries=tries + 1)
-            return True
-
-        return change_patterns(self.mem, mine)
 
 
 ASKS_ABOUT_US = re.compile(
@@ -6835,9 +6919,18 @@ def add_to_count(mem, app, n):
         pass
 
 
+def left_for_later(mem):
+    """The replies agents have left for the next look back, in apps that keep no record of a chat. 6.1.0 didn't write
+    down which project one was from. Where a hook knew the chat, that is looked up. Any other is nobody's: it isn't
+    used, and is gone with the next one that's left or the next `setup`."""
+    rows = read_json(patterns_file(mem, "left.json"), [])
+    rows = [r if r.get("project") else dict(r, project=chat_state(r.get("chat")).get("project", "")) for r in rows]
+    return [r for r in rows if r["project"]]
+
+
 def replies_since(mem, app):
     if app not in READ_BACK:
-        return len([x for x in read_json(patterns_file(mem, "left.json"), []) if x.get("app") == app])
+        return len([x for x in left_for_later(mem) if x.get("app") == app])
     try:
         return os.path.getsize(long_path(patterns_file(mem, "count-" + app)))
     except OSError:
@@ -6852,7 +6945,8 @@ def look_back_due(mem, st, app):
     now = time.time()
     if not last or not st["told"]:
         return ""
-    wait = CLAIM_LASTS if asked.get("tries", 0) < 3 else 3 * DAY  # an agent that never does it isn't asked all day
+    # an agent that never does it isn't asked all day, and the other apps don't wait for it
+    wait = 3 * DAY if asked.get("tries", 0) >= 3 and asked.get("app") == app else CLAIM_LASTS
     if asked.get("app") and now - asked.get("at", 0) < wait:
         return ""
     n, days = replies_since(mem, app), (now - last) / DAY
@@ -6862,6 +6956,21 @@ def look_back_due(mem, st, app):
     return "wide" if wide else "near"
 
 
+def claim_look_back(mem, st, app, chat=""):
+    """Is it time? Then this chat has it done, and no other is asked meanwhile."""
+    if not look_back_due(mem, st, app):
+        return False
+
+    def mine(st):
+        if not look_back_due(mem, st, app):
+            return False
+        tries = st["asked"].get("tries", 0) if st["asked"].get("app") == app else 0
+        st["asked"] = dict(app=app, chat=chat, at=int(time.time()), tries=tries + 1)
+        return True
+
+    return change_patterns(mem, mine, wait=1)
+
+
 # reading the chats back
 
 
@@ -6869,13 +6978,13 @@ CHAT_LINE = (b'"user"', b'"assistant"', b'"UserMessage"', b'"USER_INPUT"', b'"PL
 FILE_WRITTEN = re.compile(r"\*\*\* (?:Add|Update) File: ([^\\\n\"]+)")
 
 
-def whole_chat(log, roots=None):
+def whole_chat(log, may_read=None):
     """All of the app's own record of a chat, however long: ("owner" or "agent" or "file", when, words). Only what the
-    app shows to be typed by a person is the owner's. A squeezed one shows its folder only when it is opened: with
-    `roots` it has to be one of those."""
+    app shows to be typed by a person is the owner's. A squeezed one shows its folder only when it is opened: then
+    `may_read` is asked about that."""
     name = os.path.basename(log)
     if name.startswith("rollout-") and not name.endswith(".jsonl"):
-        yield from codex_archive(log, roots)
+        yield from codex_archive(log, may_read)
         return
     if name.startswith("rollout-") and not codex_chat_folder(log):
         return
@@ -6926,10 +7035,10 @@ def typed_by_a_person(d):
     return not str(d.get("entrypoint") or "").startswith("sdk")
 
 
-def codex_archive(log, roots=None):
+def codex_archive(log, may_read=None):
     """Codex squeezes a chat after about a week. Newer Pythons can open that. For the others Codex's own program is
     asked for the chat, which costs nothing and changes nothing."""
-    wanted = lambda folder: folder and (roots is None or any(is_inside(folder, r) for r in roots))
+    wanted = lambda folder: folder and (may_read is None or may_read(folder))
     try:
         from compression import zstd
 
@@ -7078,11 +7187,11 @@ def to_seconds_any(x):
     return to_seconds(t) if t else 0
 
 
-def replies_in(log, roots=None):
+def replies_in(log, may_read=None):
     """Everything they typed in a chat, each with what they had asked for before it and the last thing the agent had
     said, because what the agent did in between shows whose habit it was."""
     asked, asked_at, said, made = "", 0, "", []
-    for who, at, words_ in whole_chat(log, roots):
+    for who, at, words_ in whole_chat(log, may_read):
         if who == "agent":
             said = words_ if words_.strip() else said
         elif who == "file":
@@ -7177,27 +7286,124 @@ def number_of_chat(p):
     return "-".join((x[:8], x[8:12], x[12:16], x[16:20], x[20:])) if re.fullmatch(r"[0-9a-f]{32}", x) else x
 
 
-def record_of(chat):
-    """The app's own record of a chat, also when Codex has squeezed it since."""
-    squeezed = os.path.join(glob.escape(codex_home()), "sessions", "*", "*", "*", "rollout-*" + chat + ".jsonl.*")
-    return transcript_of(chat) or next(iter(glob.glob(squeezed)), "")
+def records_of(chats):
+    """The apps' own records of these chats, also the ones Codex has squeezed since. There can be thousands of records,
+    so they are gone through once and not for every chat."""
+    out = {}
+    places = (glob.escape(codex_home()), "sessions", "*", "*", "*", "*.jsonl*"), (glob.escape(claude_home()), "projects", "*", "*.jsonl")
+    for at in places:
+        for p in sorted(glob.glob(os.path.join(*at)), reverse=True) if chats else ():  # the plain one goes over the squeezed
+            name = re.sub(r"\.jsonl.*$", "", os.path.basename(p))
+            name = name[-36:] if name.startswith("rollout-") else name
+            if name in chats:
+                out[name] = p
+    return out
+
+
+class WhoseChat:
+    """Which chats a look back may read. The nearest memory decides. A client's folder can lie within another one, and
+    where the owner has switched this off in there, nobody reads its chats from above either. In doubt it isn't read.
+
+    A chat has a `folder`, as far as anybody knows, and a `project` when that was written down while it could be seen."""
+
+    def __init__(self, mem, st):
+        self.mine = projects_read(mem, st)
+        self.off = set(st["off"]) - {"all"}
+        self.known = known_projects()
+        places = places_of_projects() + [(mem.id, mem.root)] + st["apart"]
+        self.places = [(self.ways_to_write(p), n, p) for n, p in places]
+        self.about = lru_cache(None)(self.look_up)
+        self.nearest = lru_cache(None)(self.find_nearest)
+        self.holds_one_apart = lru_cache(None)(self.one_apart_in)
+
+    @staticmethod
+    def ways_to_write(p):
+        return {unicodedata.normalize("NFC", x).lower().rstrip("\\/") + os.sep for x in (os.path.abspath(p), os.path.realpath(p))}
+
+    def around(self, folder):
+        """[(a project, a place it has or had that this folder is in)]"""
+        its = self.ways_to_write(folder)
+        near = [(n, p) for ways, n, p in self.places if any(a.startswith(b) for a in its for b in ways)]
+        return [(n, p) for n, p in near if is_inside(folder, p)]
+
+    @staticmethod
+    def at_its_time(project, above):
+        """When the project is known, nobody else had that very place then. They were there before it, or came after."""
+        its = [p for n, p in above if n == project]
+        return [(n, p) for n, p in above if n == project or not any(same_place(p, x) for x in its)]
+
+    def names_of(self, folder, project):
+        """The folder, and where else it is or was: in the project its worktree was made from, and under the other places
+        of the projects around it, which can have been renamed since."""
+        out = dict.fromkeys(x for x in (folder, in_its_project(folder)) if x)
+        for x in tuple(out):
+            for n, p in self.at_its_time(project, self.around(x)):
+                others = [q for _, m, q in self.places if m == n and not same_place(p, q)]
+                out.update(dict.fromkeys(os.path.normpath(os.path.join(q, path_in(x, p))) for q in others))
+        return list(out)
+
+    def find_nearest(self, folder, project):
+        """The projects whose memory is the nearest one. There can be two: one has moved away, and another has its place."""
+        here = os.path.isdir(folder)
+        above = [(n, p) for n, p in self.around(folder) if n in self.off or n == project or not here]
+        up = find_project(folder, self.known) if here else ""
+        lost, number = emptied_project(folder, self.known) if here and not up else ("", "")
+        above += [(project_id(up), up)] if up else [(number, lost)] if lost else []  # deleted, and still that project
+        d = folder if here and self.off else ""
+        while d and not (up and same_place(d, up)):  # taken out of there since, its notes left
+            above += [(project_id(d), d)] if project_id(d) in self.off else []
+            d = os.path.dirname(d) if os.path.dirname(d) != d else ""
+        above = self.at_its_time(project, above)
+        nearer = lambda p, q: is_inside(p, q) and not same_place(p, q)
+        return {n for n, p in above if not any(nearer(q, p) for _, q in above)}
+
+    def one_apart_in(self, project):
+        its = [p for _, n, p in self.places if n == project]
+        within = lambda p: any(is_inside(p, x) and not same_place(p, x) for x in its)
+        return any(n in self.off and within(p) for _, n, p in self.places)
+
+    def look_up(self, folder, project):
+        """({the projects it belongs to}, {those of them that are kept apart}, is that sure?). A folder that has gone can
+        have been anybody's. Where its project is known, it can still have been one in there that's kept apart now."""
+        names = self.names_of(folder, project) if folder else []
+        ns = self.nearest(folder, project) | self.nearest(folder, "") if folder else set()
+        apart = self.off & {project}.union(*(self.nearest(x, project) for x in names))
+        there = lambda x: os.path.isdir(x) or any(same_place(x, p) for _, p in self.around(x))
+        return ns, apart, any(map(there, names)) or bool(project) and not self.holds_one_apart(project)
+
+    def surely_apart(self, folder, project=""):
+        return bool(self.off) and bool(self.about(folder, project)[1])
+
+    def kept_apart(self, folder, project=""):
+        return bool(self.off) and (self.surely_apart(folder, project) or not self.about(folder, project)[2])
+
+    def may_read(self, folder, project=""):
+        if self.kept_apart(folder, project):
+            return False
+        ns = self.about(folder, project)[0]
+        if ns:
+            return any(n in self.mine for n in ns)
+        # no memory of ours. In one of our folders that is another product's. Elsewhere the folder has moved since
+        return project in self.mine and bool(folder) and not any(is_inside(folder, r) for r in self.mine.values())
+
+    def project_of(self, folder, project=""):
+        """What to write down with a reply from there: once its folder has gone, nobody can see that any more."""
+        ns, _, sure = self.about(folder, project)
+        return project or ("".join(ns) if sure and len(ns) == 1 else "")
 
 
 def chats_since(mem, st, app, since):
     """The chats this memory was in lately: [(the app's own record, the chat's number, when it was last used)]."""
     roots = projects_read(mem, st)
-    out = {}
+    logs = {}
     for p in glob.glob(os.path.join(glob.escape(HOME), "chats", "*.json")):
-        if changed_at(p) < since:
-            continue
-        c = read_json(p, {})
-        if c.get("project") not in roots:
-            continue
-        chat, log = number_of_chat(p), c.get("log") or ""
-        log = log if log and os.path.isfile(long_path(log)) else record_of(chat)
-        if log and app_of_record(log) == app:
-            out[log] = changed_at(log), chat
-    return [(log, chat, t) for log, (t, chat) in out.items()]
+        c = read_json(p, {}) if changed_at(p) >= since else {}
+        if c.get("project") in roots:
+            log = c.get("log") or ""
+            logs[number_of_chat(p)] = log if log and os.path.isfile(long_path(log)) else ""
+    logs.update(records_of({chat for chat, log in logs.items() if not log}))
+    whose = {log: chat for chat, log in logs.items() if log and app_of_record(log) == app}
+    return [(log, chat, changed_at(log)) for log, chat in whose.items()]
 
 
 def app_of_record(log):
@@ -7212,20 +7418,29 @@ def claude_names(root):
     return {re.sub(r"[^A-Za-z0-9]", "-", unicodedata.normalize("NFC", p)) for p in paths}
 
 
-def every_chat(mem, st, app):
-    """Every chat the app still has of these projects, also from before there was a memory."""
+def every_chat(mem, st, app, stop=float("inf")):
+    """Every chat the app still has of these projects, also from before there was a memory. Thousands of them can take a
+    while the first time, and a hook hasn't got that long, so it is over at `stop`."""
     roots = projects_read(mem, st)
+    whose = WhoseChat(mem, st)
     out = {log: (chat, t) for log, chat, t in chats_since(mem, st, app, 0)}
     if app == "claude":
         for root, name in {(r, x) for r in roots.values() for x in claude_names(r)}:
             folders = glob.glob(os.path.join(glob.escape(claude_home()), "projects", glob.escape(name) + "*"))
             for d in folders:
-                for p in glob.glob(os.path.join(glob.escape(d), "*.jsonl")):
-                    if os.path.basename(d) == name or is_inside(folder_of_record(p) or os.sep, root):
+                for p in glob.glob(os.path.join(glob.escape(d), "*.jsonl")) if time.time() < stop else ():
+                    # by the name of its folder it is this project's. Whether that's so is seen when it is read
+                    if os.path.basename(d) == name or whose.may_read(folder_of_record(p)):
                         out.setdefault(p, (os.path.basename(p)[:-6], changed_at(p)))
     if app == "codex":
+        in_ours = lru_cache(None)(lambda folder: any(is_inside(folder or os.sep, r) for r in roots.values()))
         for p in glob.glob(os.path.join(glob.escape(codex_home()), "sessions", "*", "*", "*", "rollout-*.jsonl*")):
-            if p.endswith(".jsonl") and not any(is_inside(codex_chat_folder(p) or os.sep, r) for r in roots.values()):
+            if time.time() > stop:
+                break
+            folder = codex_chat_folder(p) if p.endswith(".jsonl") else ""
+            if p.endswith(".jsonl") and not in_ours(folder):
+                continue  # most of them are somewhere else altogether
+            if folder and not whose.may_read(folder):
                 continue
             chat = re.sub(r"\.jsonl.*$", "", os.path.basename(p))[-36:]
             out.setdefault(p, (chat, day_in_name(p) or changed_at(p)))
@@ -7247,36 +7462,93 @@ def folder_of_record(p):
         return ""
 
 
+def folder_of_chat(log, chat):
+    """What its record says, or else what the hook wrote down when it was opened, as when that was a worktree that has
+    gone. Nothing when nobody knows, and for a squeezed one, which says so when it is opened."""
+    if not log.endswith(".jsonl"):
+        return ""
+    says = {"codex": codex_chat_folder, "claude": folder_of_record}.get(app_of_record(log), lambda _: "")(log)
+    return says if says and os.path.isdir(says) else chat_state(chat).get("folder") or says
+
+
 def gather(mem, st, app, kind, until, seconds=70):
     """The replies for one look back, up to this moment."""
     skip = {(c, a) for c, a in st["skip"]}
+    whose = WhoseChat(mem, st)
     if app not in READ_BACK:
-        left = [r for r in read_json(patterns_file(mem, "left.json"), []) if r.get("app") == app and r["at"] <= until]
-        return pick_replies(left, REPLIES_MOST)
+        left = [r for r in left_for_later(mem) if r.get("app") == app and r["at"] <= until]
+        left = [r for r in left if not whose.kept_apart(r.get("folder", ""), r.get("project", ""))]
+        return pick_replies([r for r in left if (r["chat"], r["at"]) not in skip], REPLIES_MOST)
     since = st["last"].get(app, 0) if kind == "near" else 0
-    roots = list(projects_read(mem, st).values())
     stop = time.time() + seconds
     out = []
     if kind == "near":
         chats = sorted(chats_since(mem, st, app, since), key=lambda x: -x[2])
     else:  # evenly over the months, so that running out of time leaves no month out
-        chats = every_chat(mem, st, app)
+        chats = every_chat(mem, st, app, stop)
         chats = [x for i in (0, 4, 2, 6, 1, 5, 3, 7) for x in chats[i::8]]
     for log, chat, _ in chats:
         if time.time() > stop or kind != "near" and len(out) >= REPLIES_WIDE * 3 // 2:
             break
         state = chat_state(chat)
-        shown = state.get("lines", [])
+        shown, project = state.get("lines", []), state.get("project", "")
         mine = []
-        for r in replies_in(log, roots):
+        folder = [folder_of_chat(log, chat)]
+
+        def may_read(there):
+            folder[0] = there
+            return whose.may_read(there, project)
+
+        if folder[0] and not may_read(folder[0]):
+            continue
+        if not folder[0] and log.endswith(".jsonl") and whose.kept_apart("", project):
+            continue
+        for r in replies_in(log, may_read):
             if not since < r["at"] <= until or (chat, r["at"]) in skip:
                 continue
             if not r["did"] and not any(how_strong(r["words"])):
                 continue  # it opened the chat, and nothing was made yet
             had = [ids for at, _, ids in shown if at < r["at"] - 2]
-            mine.append(dict(r, chat=chat, app=app, had=had[-1] if had else []))
+            its = dict(project=whose.project_of(folder[0], project), folder=folder[0])
+            mine.append(dict(r, chat=chat, app=app, had=had[-1] if had else [], **its))
         out += mine if kind == "near" else pick_replies(mine, REPLIES_A_CHAT)
     return pick_replies(out, REPLIES_MOST if kind == "near" else REPLIES_WIDE, names_a_pattern_rests_on(st))
+
+
+def quotes_in(st):
+    return [q for p in st["patterns"] for q in p.get("from", [])] + st["shelf"]
+
+
+def leave_out(mem, st, just_now=False):
+    """What came out of a chat that is to be kept apart goes, also when it was taken before the owner said so: what was
+    put aside, what a pattern rests on, a hunch with fewer than two quotes left, what an app has left for the next look
+    back, and one that is going on with replies from there. Only within `change_patterns`.
+
+    `just_now`: something has been switched off since these were taken. Then what is in doubt goes too. At any other time
+    a quote stays: it was sure when it was taken, and a folder that is renamed or deleted later changes nothing."""
+    whose = WhoseChat(mem, st)
+    old = [q for q in quotes_in(st) if "folder" not in q]  # 6.1.0 didn't write down whose it was. The app's record says so
+    logs = records_of({q["chat"] for q in old})
+    for q in old:
+        q["folder"] = folder_of_chat(logs.get(q["chat"], ""), q["chat"])
+        q["project"] = whose.project_of(q["folder"], q.get("project") or chat_state(q["chat"]).get("project", ""))
+    if not whose.off:
+        return st
+    read = lambda r: not whose.kept_apart(r.get("folder", ""), r.get("project", ""))
+    stays = lambda q: read(q) if just_now or q in old else not whose.surely_apart(q["folder"], q.get("project", ""))
+    st["shelf"] = [q for q in st["shelf"] if stays(q)]
+    for p in st["patterns"]:
+        left = [q for q in p.get("from", []) if stays(q)]
+        p["go"] = len(left) < min(2, len(p.get("from", []))) and not p.get("agreed")
+        p.update({"apart": True} if len(left) < len(p.get("from", [])) else {})
+        p["from"] = left
+    st["patterns"] = [p for p in st["patterns"] if not p.pop("go")]
+    waiting = [r for r in left_for_later(mem) if read(r)]
+    if len(waiting) < len(read_json(patterns_file(mem, "left.json"), [])):
+        write_json(patterns_file(mem, "left.json"), waiting)
+    if not all(read(r) for r in read_json(patterns_file(mem, "job.json"), {}).get("replies", [])):
+        delete(patterns_file(mem, "job.json"))
+    return st
 
 
 # handing them over
@@ -7321,12 +7593,18 @@ NOT_FROM_HERE = (
 )
 
 
+ANOTHER_LOOKS_BACK = (
+    "Another app is looking back just now, and what was typed there is only for that one. You're done for now. When that "
+    "is over, or two hours after it began, it can be done here."
+)
+
+
 class LookBack:
     """One look back, from the replies to the page. The agent, or a helper of its own, does the thinking in between."""
 
     def __init__(self, mem, app, chat="", tools=False):
         self.mem = mem
-        self.app = app
+        self.app = app  # nothing when a command line doesn't show which app it is in
         self.chat = chat
         self.tools = tools  # there is no command line where this is going
         self.command = engine_command() + " lookback"
@@ -7334,6 +7612,11 @@ class LookBack:
     def job(self):
         j = read_json(patterns_file(self.mem, "job.json"), {})
         return j if j and time.time() - j.get("at", 0) < DAY else {}
+
+    def of_another(self, j):
+        """What was typed in one app goes to no other. An app that has the tools and nothing else has no command line, so
+        there one of its own is always another's."""
+        return bool(j) and (j["app"] != self.app if self.app else only_has_tools(j["app"]))
 
     def keep_job(self, j):
         return write_json(patterns_file(self.mem, "job.json"), j)
@@ -7350,22 +7633,29 @@ class LookBack:
         agents, the way Codex does on a Mac and on Linux: they read what is in the owner's own folder and write nothing
         there."""
         j = self.start(seconds=6)
-        if not j["replies"] and j["at"]:
+        if not j["replies"] and j["at"] and not j.get("cut"):
             self.nothing_to_read(j)
-        return bool(j["replies"])
+        return bool(j["replies"] or j.get("cut"))  # what it had no time for, the agent's own command has
 
     def start(self, kind="", seconds=70):
         """A new one, or the one that is going on: asked for twice, it is the same. Only what a hook had no time for is
         gathered again by whoever has more."""
         j = self.job()
-        going = bool(j) and time.time() - j["at"] < CLAIM_LASTS and (not kind or kind == j["kind"])
+        going = bool(j) and time.time() - j["at"] < CLAIM_LASTS
+        if going and self.of_another(j):
+            return dict(at=0, replies=[])
+        going = going and (not kind or kind == j["kind"])
         if going and not 0 < j.get("cut", 0) < seconds:
             return j
         if not self.can_keep():
             return j if going else dict(at=0, replies=[])
         st = kept_patterns(self.mem)
+        if st["off"] or any("folder" not in q for q in quotes_in(st)):
+            st = change_patterns(self.mem, lambda st: leave_out(self.mem, st))
         now = int(time.time())
-        self.app = st["asked"].get("app") or self.app if now - st["asked"].get("at", 0) < CLAIM_LASTS else self.app
+        if not self.app:  # its hook asked for this a moment ago, and knew
+            asked = st["asked"].get("app", "") if now - st["asked"].get("at", 0) < CLAIM_LASTS else ""
+            self.app = asked if asked and not only_has_tools(asked) else "claude"
         if not kind:
             wide = now - st["wide"].get(self.app, now) >= 30 * DAY
             wide = wide and st["since"].get(self.app, 0) + replies_since(self.mem, self.app) >= 60
@@ -7374,18 +7664,45 @@ class LookBack:
         began = time.time()
         j["replies"] = gather(self.mem, st, self.app, kind, now, seconds)
         j["cut"] = seconds if time.time() - began > seconds else 0  # there was more to read
-        if j["replies"]:
-            self.keep_job(j)
+        with OneAtATime("patterns", 6):  # that took a while, and the owner can have switched it off somewhere meanwhile
+            before, st = st, kept_patterns(self.mem)
+            if not patterns_on(self.mem, st):
+                j["replies"] = []
+            elif (st["off"], st["apart"]) != (before["off"], before["apart"]):
+                whose = WhoseChat(self.mem, st)
+                j["replies"] = [r for r in j["replies"] if not whose.kept_apart(r.get("folder", ""), r.get("project", ""))]
+            j["off"] = st["off"]
+            if j["replies"]:
+                self.keep_job(j)
         return j
 
+    def switched_off(self):
+        """It can have been switched off after an agent was asked to do this."""
+        if patterns_on(self.mem):
+            return ""
+        everywhere = "all" in kept_patterns(self.mem)["off"]
+        how = "`how_we_work` with what: %s" if self.tools else "`" + engine_command() + " patterns %s`"
+        return "Nothing was read: this is switched off %s. When the owner wants it back, %s switches it on." % (
+            "for every project on this computer" if everywhere else "for this project",
+            how % ("on" if everywhere else "on here"),
+        )
+
     def text(self, part=1, kind="", second=False, seconds=70):
-        j = self.job() if part > 1 or second else self.start(kind, seconds)
+        if self.switched_off():
+            return self.switched_off()
+        j = self.job()
+        if self.of_another(j) and (part > 1 or time.time() - j["at"] < CLAIM_LASTS):
+            return ANOTHER_LOOKS_BACK
+        j = j if part > 1 or second else self.start(kind, seconds)
         if not j:
             return "There is no look back going on. `%s` starts one." % self.command
         if not j["at"]:
             return NOT_FROM_HERE % (self.command + (" first" if kind == "first" else ""))
         if not j["replies"]:
-            self.nothing_to_read(j)
+            if self.switched_off():
+                return self.switched_off()
+            if not j.get("cut"):
+                self.nothing_to_read(j)
             return "There is nothing to look back on yet: no replies of theirs that can be read. You're done."
         if second:
             return "\n\n".join([BRING_TOGETHER, self.known(j), self.hand_in()])
@@ -7482,15 +7799,18 @@ class LookBack:
 
     def file(self, raw):
         j = self.job()
-        if not j:
+        if not j or not patterns_on(self.mem) or self.of_another(j):
             return "Not filed: there is no look back going on, or it was filed already."
         found, shelf, order = read_look_back(raw)
-        if not found and not shelf and not order:
+        nothing_new = re.search(r"(?im)^\W*the order\W*$", tidy(raw))  # with nothing under it: that's an answer too
+        if not found and not shelf and not order and not nothing_new:
             wrong = ["I can't find a pattern in it, nor \"The order\". Write them the way the look back says."]
             good = []
         else:
             good, wrong = self.held_to_the_rules(j, found)
             wrong += self.gone_stale(j, good)
+            if sum(named_line(x)[0] == "move" for x in tidy(raw).split("\n")) > len(found):
+                wrong.append("One of them has no sentence I can find. Put it in bold, on a line of its own right above the others.")
         if wrong and not j["tries"]:
             self.keep_job(dict(j, tries=1))
             return (
@@ -7502,13 +7822,12 @@ class LookBack:
         delete(patterns_file(self.mem, "job.json"))
         add_to_count(self.mem, j["app"], -j["counted"])
         if j["app"] not in READ_BACK:
-            left = read_json(patterns_file(self.mem, "left.json"), [])
-            write_json(
-                patterns_file(self.mem, "left.json"),
-                [r for r in left if r.get("app") != j["app"] or r["at"] > j["at"]],
-            )
-        if no_hooks(self.mem):
-            write_pages(self.mem.root)
+            # another chat may be leaving one this very moment. What can't be taken out now is read once more, that's all
+            with contextlib.suppress(Stopped), OneAtATime("patterns", 6):
+                read = {r["words"] for r in j["replies"]}
+                new = lambda r: r["at"] > j["at"] or r["at"] == j["at"] and r["words"] not in read
+                left = [r for r in left_for_later(self.mem) if r.get("app") != j["app"] or new(r)]
+                write_json(patterns_file(self.mem, "left.json"), left)
         if wrong:
             said += " These stayed out:\n- " + "\n- ".join(wrong)
         return said
@@ -7520,6 +7839,7 @@ class LookBack:
             for r in j["replies"]:
                 if parts and all(x in plain_words(r[k]) for x in parts):
                     q = dict(at=r.get(at) or r["at"], chat=r["chat"], app=r["app"], did=mask_secrets(did)[0][:200])
+                    q.update({k: r.get(k, "") for k in ("folder", "project")})  # whose chat it was, for later on
                     return dict(q, words=mask_secrets(words_)[0][:300], note=note)
         st = kept_patterns(self.mem)  # two that were put aside earlier can make a pattern with one from this week
         for q in st["shelf"] + [q for p in st["patterns"] for q in p.get("from", [])]:
@@ -7551,6 +7871,7 @@ class LookBack:
                 elif not j["tries"]:  # the second time the pattern rests on what really is there, if that's enough
                     why.append('these words aren\'t in the replies you were given: "%s"' % short_of(words_, 90))
             if old:
+                quotes = quotes or old.get("from", [])  # when none can be read, what it rested on still stands
                 others = [q for q in old.get("from", []) if q.get("app") != j["app"] and q not in quotes]
                 quotes = (quotes + others[-max(0, 5 - len(quotes)) :])[:6] if len(quotes) < 5 else quotes[:5]
                 p = dict(old, **{k: p.get(k, "") for k, _ in PATTERN_LINES})
@@ -7562,6 +7883,12 @@ class LookBack:
                     why.append("they've said no to that one")
                 if len(quotes) < 3 or len({day_of(q["at"]) for q in quotes}) < 2 or len({q["chat"] for q in quotes}) < 2:
                     why.append("a new one rests on at least three replies, from two days and two chats")
+                    if len(p["from"]) < 3:
+                        n = len(p["from"])
+                        why[-1] += '. Under "From" %s could be read. Write each one like this, with a semicolon after it: %s' % (
+                            ("none", "only one", "only two")[n],
+                            '14 Dec, what I\'d done, "their words"',
+                        )
                 if not why:
                     new += 1
                     if new > most:
@@ -7649,6 +7976,7 @@ class LookBack:
         rows = st["shelf"] + [q for q in shelf if plain_words(q["words"]) not in {plain_words(x["words"]) for x in st["shelf"]}]
         rows = [q for q in rows if plain_words(q["words"]) not in used and (q["chat"], q["at"]) not in skip]
         st["shelf"] = rows[-SHELF_MOST:]
+        ps = leave_out(self.mem, st, j.get("off") != st["off"])["patterns"]  # it can have been switched off meanwhile
         st["last"][j["app"]] = j["at"]
         st["since"][j["app"]] = 0 if j["kind"] != "near" else st["since"].get(j["app"], 0) + j["counted"]
         if j["kind"] != "near":
@@ -7657,7 +7985,7 @@ class LookBack:
         say = "Filed: %d changed, %d new, %d in all." % (changed, added, len(ps))
         if j["kind"] == "first":
             return say + self.show_them(ps)
-        return say + " Say nothing about it to the owner."
+        return say + " The owner can read them any time, so it needs no mention."
 
     def show_them(self, ps):
         command = engine_command()
@@ -7688,77 +8016,137 @@ def much_alike(a, b):
     return bool(x and y) and len(x & y) >= 0.65 * min(len(x), len(y))
 
 
+A_DAY = (
+    r"(?:\d{1,2}(?:st|nd|rd|th|\.)? (?:de )?[^\W\d_]{3,10}\.?(?: \d{4})?|\d{4}-\d\d-\d\d|[A-Z][a-z]{2,8} \d{1,2}(?:, \d{4})?)"
+)
+SHORT_MONTH = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
+SHORT_DAY = r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]{0,6},? "
+DASHES = " ,:;|-\u2013\u2014"
+# quote marks as they are in English, German, French, Danish and Japanese
+OPENS, CLOSES = "[\"\u201c\u201e\u00ab\u00bb\u300c\u300e]", "[\"\u201d\u201c\u00bb\u00ab\u300d\u300f]"
+# One reply a pattern rests on: the day, what the agent had done, their words, and after them, on the same line and
+# between brackets, what came of it. Agents write them one after the other, or each on a line of its own with a dash, a
+# number, a day in bold letters or nothing at all in front of it.
 FROM_ROW = re.compile(
-    r"(?s)(?:^|[;.,\n\u00b7|\u2022]|\s)\s*[-*]?\s*\(?(\d{1,2}(?:st|nd|rd|th)? [A-Za-z]{3,9}\.?(?: \d{4})?|\d{4}-\d\d-\d\d|[A-Z][a-z]{2,8} \d{1,2}(?:, \d{4})?)\)?"
-    r"(?: in [A-Z][\w ]{2,14}?)?[,:]?\s+(.*?)[\"\u201c](.+?)[\"\u201d](?=\s*(?:[^\w\s]|and\b|\n|$))\s*(?:\(([^)]{3,60})\))?"
+    r"(?s)(?:^|[;.,\n\u00b7|\u2022]|\s)\s*[-*]?\s*[(*_]{0,3}(?:" + SHORT_DAY + r")?(" + A_DAY + r")[)*_,:]{0,4}"
+    r"(?: in [A-Z][\w ]{2,14}?(?=[)*_,:]))?[)*_,:]{0,4}\s+((?:(?!\n\W{0,6}" + A_DAY + r").){0,400}?)"
+    + OPENS + r"(.{1,700}?)" + CLOSES + r"(?=\s*(?:[^\w\s]|and\b|\n|$|\d{1,2} " + SHORT_MONTH + r"))"
+    r"(?:[ \t]*\((?!" + A_DAY + r"\))([^)\n]{3,60})\))?"
+)
+# The same reply when the whole line is in bold letters, or the day by itself: that is no sentence about the two of them.
+A_SOURCE = re.compile(
+    r"(?i)(?:" + SHORT_DAY + ")?(?:" + DATES.pattern.replace("(?i)", "") + ")(?:.*" + OPENS + r"|[\W\d]*$)"
 )
 
 
+# One of the lines under a sentence, whatever it is dressed up in: "First move: ...", "- **First move:** ...".
+NAMED_LINE = re.compile(
+    r"[\s>]*(?:#{1,6}\s+)?(?:[-*\u2022]\s+)?[*_]{0,3}([A-Za-z ]{4,16}?)[*_]{0,3}\s*(:|(?<=\s)[\u2013\u2014-](?=\s|$))[*_]{0,3}\s*(.*)$"
+)
+
+
+def named_line(line):
+    """Which of the lines under a sentence this is, and what it says. ("", "") when it is another."""
+    m = NAMED_LINE.match(line)
+    name = m.group(1).strip() if m else ""
+    if not name or m.group(2) != ":" and name[0].islower():  # "keep - and drop the rest" is how a line goes on
+        return "", ""
+    key = "rows" if name.lower() == "from" else {n.lower(): k for k, n in PATTERN_LINES}.get(name.lower(), "")
+    return key, m.group(3).replace("**", "").strip() if key else ""
+
+
+def undressed(line):
+    """A sentence without what an agent may have put round it: a heading, a dash, a number, bold letters, "(new)"."""
+    s = re.sub(r"^[ >]*(?:#{1,6} )?(?:[-*\u2022] )?", "", line).replace("**", "").strip(" _")
+    s = re.sub(r"(?i)^(?:pattern\s*)?\d{1,2}\s*[.):](?!\d)\s*|^(?:the )?(?:sentence|pattern)\s*[.:]\s+", "", s)
+    s = re.sub(r"(?i)\s*\((?:agreed|a hunch|new|changed)\b[^()]*\)\s*$|\s[\u2013\u2014-]\s+(?:agreed|a hunch|new|changed)\.?\s*$", "", s)
+    s = s.strip(" *_").rstrip(":")
+    whole = re.fullmatch(r"[\"\u201c]([^\"\u201c\u201d]+)[\"\u201d]", s)  # and not one that only ends on a quoted word
+    return whole.group(1) if whole else s
+
+
 def read_look_back(raw):
-    """What the helper wrote: ([patterns], [(day, words) put aside], [the sentences in their order])."""
+    """What the helper wrote: ([patterns], [(day, words) put aside], [the sentences in their order]). A sentence is a
+    line in bold, or "You ..., and I ..." right above "Comes up when"."""
     text = tidy(raw).replace("\u2019", "'").replace("\u2018", "'")
-    names = {n.lower(): k for k, n in PATTERN_LINES}
+    text = re.sub(r"(?m)^([ >#-]*\*\*[^*\n]+)\n([^*\n]+\*\*[^\n*]*)$", r"\1 \2", text)  # a sentence over two lines
+    lines = [re.sub(r"\s+", " ", x).strip() for x in text.split("\n") if re.search(r"\w", x)]
+    keys = [named_line(x)[0] for x in lines] + [""]
     found, shelf, order = [], [], []
     p, field, part = None, "", ""
-    for line in text.split("\n"):
-        bare = line.strip().strip("#*_ ").rstrip(":").strip().lower()
-        if re.fullmatch(r"(?:can't|cannot) explain yet", bare) or bare == "the order":
-            part, p, field = bare, None, ""
+    for i, line in enumerate(lines):
+        key, says = named_line(line)
+        s = undressed(line)
+        other = not key and not A_SOURCE.match(s)
+        heading = re.match(r"#{1,6} |\*\*", line)
+        bare = re.sub(r"[ :]*[(,].{0,60}$", "", s.lower()) if heading else s.lower()  # "The order, the most useful one first"
+        aside = re.fullmatch(r"(?:can't|cannot|can not) explain yet", bare) or (
+            other and len(s) < 60 and part != "the order" and re.search(r"can(?:'t|not| not) explain yet", s.lower())
+        )
+        if (aside or bare == "the order") and keys[i + 1] != "when":
+            part, p, field = "can't explain yet" if aside else "the order", None, ""
             continue
-        m = re.match(r"\s*(?:\d+[.)]\s*|[-*]\s+)?\*\*(.+?)\*\*\s*(?:\((?:agreed|a hunch)[^)]*\))?\s*$", line)
-        if m and part != "the order":
-            part, field = "", ""
-            p = {"sentence": m.group(1).strip().rstrip(":"), "rows": ""}
-            found.append(p)
-            continue
-        if part == "the order" and line.strip():
-            s = re.sub(r"\s*\((?:agreed|a hunch|new)[^)]*\)\s*$", "", re.sub(r"^\s*(?:\d+[.)]|[-*])\s*", "", line.strip()))
-            order.append(s.replace("**", "").strip())
-        elif part and line.strip():
-            m = re.search(r"[\"\u201c](.+)[\"\u201d]", line)
+        bold = re.match(r"[\s>]*(?:\d+[.)]\s*|[-*]\s+)?\*\*(.+?)\*\*\s*(?:\((?:agreed|a hunch|new|changed)[^()]*\))?\s*$", line)
+        plain = re.search(r"(?i)\byou", s) and re.search(r"\bI\b", s) and not s[0].islower() and not (p and not field)
+        if other and (bold and not part or (bold or plain) and keys[i + 1] == "when"):
+            part, p, field = "", None, ""
+            if not re.fullmatch(r"(?i)(?:pattern|sentence)?\s*\d*", s):  # "Pattern 1", with the sentence below it
+                p = {"sentence": s, "rows": ""}
+                found.append(p)
+        elif other and line.startswith("#") and heading:
+            part, p, field = "", None, ""  # a heading of its own: what's under it is no part of the one above
+        elif part == "the order":
+            order.append(s)
+        elif part:
+            m = re.search(OPENS + "(.+)" + CLOSES, line)
             if m:
                 shelf.append((re.sub(r"^\s*[-*]\s*", "", line[: m.start()]).strip(" :,"), m.group(1)))
-        elif p:
-            m = re.match(r"\s*(?:[-*]\s*)?(?:\*\*|_)?([A-Za-z ]{4,16})(?:\*\*|_)?:(?:\*\*|_)?\s*(.*)$", line)
-            key = m.group(1).strip().lower() if m else ""
-            if key in names or key == "from":
-                field = names.get(key, "rows")
-                p[field] = m.group(2).strip()
-            elif field and line.strip():
-                p[field] = (p.get(field, "") + ("\n" if field == "rows" else " ") + line.strip()).strip()
+        elif p and key and key != "rows" and key in p:
+            p, field = None, ""  # the lines of another one, whose sentence isn't there: they never go over this one's
+        elif p and key:
+            field = key
+            p[field] = (p["rows"] + "\n" + says).strip() if key == "rows" else says
+        elif p and field:
+            p[field] = (p.get(field, "") + ("\n" if field == "rows" else " ") + line).strip()
     for p in found:
         p["from"] = [
-            (re.sub(r"\s+", " ", did).strip(" ,:;-"), words_.strip(), (note or "").strip())
-            for _, did, words_, note in FROM_ROW.findall(p.pop("rows"))
+            (re.sub(r"\s+", " ", did).lstrip(DASHES).rstrip(DASHES + "."), words_.strip(), (note or "").strip())
+            for _, did, words_, note in FROM_ROW.findall(p.pop("rows")[:6000])  # five of them are never that long
         ]
         p["sentence"] = mask_secrets(harmless(p["sentence"]))[0]
         for k, _ in PATTERN_LINES:
             if p.get(k):
-                p[k] = mask_secrets(harmless(re.sub(r"\s+", " ", p[k])))[0]
+                p[k] = mask_secrets(harmless(p[k]))[0]
     return found, [("", w) for _, w in shelf], order
 
 
-def leave_reaction(mem, raw, app, chat, log):
-    """What an agent leaves in an app that keeps no record of its chats. It is there until the next look back."""
+def leave_reaction(mem, raw, app, chat, log, folder):
+    """What an agent leaves in an app that keeps no record of its chats. It is there until the next look back.
+    `folder`: where that chat is. It can be a client's, within the project, and have been switched off at some time."""
     got = {}
     key = ""
     for line in tidy(raw).split("\n"):
-        m = re.match(r"\s*(asked|did|said):\s*(.*)$", line, re.I)
+        m = re.match(r"[\s>]*(?:[-*\u2022] +)?[*_]{0,3}(asked|did|said)[*_]{0,3}:[*_]{0,3}\s*(.*)$", line, re.I)
         key = m.group(1).lower() if m else key
         if key:
             got[key] = (got.get(key, "") + " " + (m.group(2) if m else line)).strip()
-    said = got.get("said", "").strip("\"'\u201c\u201d ")
-    if not said or not patterns_on(mem):
-        return "" if said else "Not kept: it needs a line `said:` with their words."
+    said = got.get("said", "").strip("\"'\u201c\u201d *_")
+    if not said:
+        return "Not kept: it needs a line `said:` with their words."
+    if not patterns_on(mem) or WhoseChat(mem, kept_patterns(mem)).kept_apart(folder, mem.id):
+        return ""
     if find_typed(mem, said, chat, log)[0] is False:
         return "Not kept: those aren't the owner's words, or not letter for letter."
-    row = dict(at=int(time.time()), app=app, chat=chat or "?", words=mask_secrets(said)[0][:2000], had=[])
-    row.update(asked=mask_secrets(got.get("asked", ""))[0][:600], did=mask_secrets(got.get("did", ""))[0][:900], files=[])
+    at = int(time.time())
+    # an app that only has the tools never says which chat it is in. There a day stands for one
+    row = dict(at=at, app=app, chat=chat or datetime.date.fromtimestamp(at).isoformat(), had=[])
+    row.update(project=mem.id, folder=folder)
+    row.update(words=mask_secrets(said)[0][:2000], files=[])
+    row.update(asked=mask_secrets(got.get("asked", ""))[0][:600], did=mask_secrets(got.get("did", ""))[0][:900])
 
     def keep(st):
         st["last"].setdefault(app, row["at"])
-        left = read_json(patterns_file(mem, "left.json"), [])
-        write_json(patterns_file(mem, "left.json"), (left + [row])[-200:])
+        write_json(patterns_file(mem, "left.json"), (left_for_later(mem) + [row])[-200:])
 
     change_patterns(mem, keep)
     return "Kept for the next look back."
@@ -7773,12 +8161,19 @@ def patterns_without(mem, notes):
     st = kept_patterns(mem)
     rows = [q for p in st["patterns"] for q in p.get("from", [])] + st["shelf"]
     job = read_json(patterns_file(mem, "job.json"), {})
-    if any(plain_words(x) in plain_words(r[k]) for r in job.get("replies", []) for k in ("words", "asked", "did") for x in said):
+    in_it = lambda r: any(x in plain_words(r.get(k) or "") for k in ("words", "asked", "did") for x in said) or (
+        len(plain_words(r["words"])) > 11 and same(r)
+    )
+    if any(in_it(r) for r in job.get("replies", [])):
         delete(patterns_file(mem, "job.json"))
-    if not said or not any(same(q) for q in rows):
+    left = read_json(patterns_file(mem, "left.json"), [])
+    if not said or not any(same(q) for q in rows) and not any(in_it(r) for r in left):
         return
 
     def without(st):
+        waiting = left_for_later(mem)
+        if any(in_it(r) for r in waiting):
+            write_json(patterns_file(mem, "left.json"), [r for r in waiting if not in_it(r)])
         for p in st["patterns"]:
             st["skip"] += [[q["chat"], q["at"]] for q in p["from"] if same(q)]
             p["from"] = [q for q in p["from"] if not same(q)]
@@ -7801,12 +8196,20 @@ def which_pattern(st, name):
 
 
 def patterns_command(mem, args, chat):
+    same = [engine_command(), "patterns"] + [shell_quoted(x) for x in args]  # the same line, for where it can be done
+    same += ["--in", shell_quoted(mem.typed_in.replace("\\", "/"))] if switches_a_folder("patterns", args) else []
     better = take_option(args, "--as")
     act = args.pop(0).lower() if args else "show"
+    part = part_of_it(mem, mem.typed_in)
+    if act in ("on", "off") and args:  # `here` is the folder it is typed in, whichever project the chat was opened in
+        there = find_project(mem.typed_in)
+        mem, part = (Memory(there), part_of_it(Memory(there), mem.typed_in)) if there else (mem, part)
     try:
-        text, well = about_patterns(mem, act, args, better, chat)
+        text, well = about_patterns(mem, act, args, better, chat, part)
     except OSError:  # and it ends well all the same: Claude Code calls no hook after a command that didn't
-        text, well = NOT_FROM_HERE % " ".join([engine_command(), "patterns", act]), True
+        text, well = NOT_FROM_HERE % " ".join(same), True
+    except Stopped as why:
+        text, well = str(why), False
     print(text)
     return 0 if well else 1
 
@@ -7820,11 +8223,11 @@ def went_already(mem, args, chat, event):
     return by == event if by else time.time() - at < 600
 
 
-def about_patterns(mem, act, args, better="", chat=""):
+def about_patterns(mem, act, args, better="", chat="", part=""):
     """Look at them, say that one was raised, or settle one in the owner's own words. (what to say, did it work)"""
     st = kept_patterns(mem)
     if act in ("on", "off"):
-        return switch_patterns(mem, act == "on", " ".join(args).lower() in ("here", "this project"))
+        return switch_patterns(mem, act == "on", " ".join(args).lower() in ("here", "this project"), part)
     if act in ("show", "list", "page"):
         where = patterns_file(mem, "patterns.md").replace("\\", "/")
         off = "" if patterns_on(mem, st) else "Switched off for this project.\n\n"
@@ -7886,34 +8289,79 @@ def change_one(mem, p, change):
     change_patterns(mem, one)
 
 
-def switch_patterns(mem, on, here):
+def part_of_it(mem, folder):
+    """The folder somebody is in, when that is only a part of the project. Nothing when it's all of it, as a worktree is."""
+    here = d = os.path.abspath(folder) if folder else mem.root
+    while not same_place(d, mem.root) and not worktree_of(d):
+        if os.path.dirname(d) == d:
+            return ""  # it is somewhere else altogether
+        d = os.path.dirname(d)
+    return "" if same_place(d, here) else here
+
+
+ONLY_A_PART = (
+    "Nothing was changed. %s is part of %s and has no memory of its own, so this would count for all of that project. If "
+    "the owner means all of it, run it in there."
+)
+A_PART_ON_ITS_OWN = (
+    " If they mean this one folder, a client's for instance, it needs a memory of its own first: `%s setup --own` in it, "
+    "and then this once more. From then on its chats don't see the notes of the folder above, so ask them which it is."
+)
+
+
+def on_again(st, numbers):
+    st["off"] = [x for x in st["off"] if x not in numbers]
+    st["apart"] = [x for x in st["apart"] if x[0] not in numbers]
+
+
+def switch_patterns(mem, on, here, part=""):
+    """`part`: the folder it was said in, when that is only a part of the project."""
     which = mem.id if here else "all"
+    slashes = lambda p: p.replace("\\", "/")
+    if on and here and part and off_in_this_folder(mem, kept_patterns(mem), part):  # a memory of its own was taken out there
+        change_patterns(mem, lambda st: on_again(st, off_in_this_folder(mem, st, part)))
+        return "Switched on for this folder, %s. It counts as a part of %s again." % (slashes(part), slashes(mem.root)), True
+    if here and part:
+        said = ONLY_A_PART % (slashes(part), slashes(mem.root))
+        return said + (A_PART_ON_ITS_OWN % engine_command() if not on else ""), False
 
     def switch(st):
+        on_again(st, off_in_this_folder(mem, st) if on and here else set())
         st["off"] = [x for x in st["off"] if x != which] + ([] if on else [which])
         st["told"] = True
+        if here and not on:
+            leave_out(mem, st, just_now=True)
+        elif not on:
+            delete(patterns_file(mem, "job.json"))  # one that is going on is over
 
     change_patterns(mem, switch)
-    write_pages(mem.root)
     if on and not patterns_on(mem):
         return "On again there, but it is still switched off %s." % ("everywhere" if here else "for this project"), True
-    place = "for this project" if here else "for every project on this computer"
+    place = "for this project, %s" % slashes(mem.root) if here else "for every project on this computer"
     if on:
         return "Switched on %s." % place, True
     return "Switched off %s: nothing is read back%s and no lines go beside a message." % (
         place,
         " from its chats" if here else "",
-    ) + (" What it had stays on its page. `patterns forget NUMBER` erases one." if not here else ""), True
+    ) + (
+        " Quotes from them are gone, and any guess that rested on those. One they've agreed to stays, and their page says "
+        "where it's from."
+        if here
+        else " What it had stays on its page."
+    ) + " `patterns forget NUMBER` erases one.", True
 
 
 def lookback_command(mem, args, chat):
     """What a look back needs, a part at a time, and what became of the result."""
-    app = take_option(args, "--app") or ("codex" if os.environ.get("CODEX_THREAD_ID") else "claude")
+    app = "codex" if os.environ.get("CODEX_THREAD_ID") else "claude" if os.environ.get("CLAUDE_CODE_SESSION_ID") else ""
+    app = take_option(args, "--app") or app
     seconds = int(take_option(args, "--within") or 70)
     what = args[0].lower() if args else ""
     if what == "done":
         j = LookBack(mem, app, chat).job()
-        filed = time.time() - max(kept_patterns(mem)["last"].values(), default=0) < CLAIM_LASTS
+        j = {} if LookBack(mem, app, chat).of_another(j) else j
+        last = kept_patterns(mem)["last"]
+        filed = time.time() - (last.get(app, 0) if app else max(last.values(), default=0)) < CLAIM_LASTS
         if j and os.path.isfile(os.path.join(mem.store, "in", "look-back.md")):
             print("It isn't in yet. It goes in by itself with the next message.")
         elif j:
@@ -7927,6 +8375,8 @@ def lookback_command(mem, args, chat):
         print(LookBack(mem, app, chat).text(part, kind, what == "second", seconds))
     except OSError:
         print(NOT_FROM_HERE % " ".join([engine_command(), "lookback", what]).strip())
+    except Stopped as why:
+        print(why)
     return 0
 
 
@@ -8490,6 +8940,21 @@ def shut_out(ev):
     return NOT_FROM_HERE[:70] in json.dumps(ev.get("tool_response") or "", ensure_ascii=False)
 
 
+WHICH_FOLDER = (
+    "Nothing has been switched yet. That command couldn't do its work where you ran it. The memory does it for you, but it "
+    "can't see from here which folder that was. Run it once more with the folder's full path in it: `%s patterns %s here "
+    "--in \"FULL PATH\"`. It counts for the project of that folder and for no other."
+)
+
+
+def switches_a_folder(name, args):
+    """`patterns on here` or `off here`, and it doesn't say where `here` is. An app tells a hook the folder of the chat, and
+    not the one a command ran in. That can be a client's, and then this would switch off the wrong one."""
+    args = list(args)
+    where = take_option(args, "--in")
+    return name == "patterns" and args[:1] in (["on"], ["off"]) and len(args) > 1 and not os.path.isabs(where or "")
+
+
 def unanswered(mem, ev):
     """What the agent asked this program and got no answer to. On Windows Codex runs an agent's commands under an
     account of their own, and that one may not start a Python that lies in the owner's folder. On a Mac and on Linux
@@ -8499,13 +8964,17 @@ def unanswered(mem, ev):
     squash = lambda x: re.sub(r"\s+", "", x if isinstance(x, str) else json.dumps(x, ensure_ascii=False))
     came = squash(ev.get("tool_response") or "")
     chat, event = str(ev.get("session_id") or ""), str(ev.get("tool_use_id") or ev.get("stepIdx") or "")
-    out = []
+    out, which = [], ""
     for words in commands_typed(str((ev.get("tool_input") or {}).get("command") or ""))[:6]:
         name, args = words[0], words[1:]
         gone = name == "forget" and not mem.subject_named(args[0] if args else "")
         if name not in LOOKING.split() + ["forget"] and words not in (["review"], ["held"]) or gone:
             continue
         if name == "patterns" and went_already(mem, args, chat, event):
+            continue
+        if switches_a_folder(name, args):
+            if not re.search("Switchedo(n|ff)|Onagainthere|Nothingwaschanged", came):
+                which = WHICH_FOLDER % (engine_command(), args[0])
             continue
         if name == "lookback":
             if re.search(r"Thiswaspart\d+of\d+\.|Thatwasthelastpart\.", came):
@@ -8519,10 +8988,8 @@ def unanswered(mem, ev):
         answer = said.getvalue().strip()
         if answer and squash(answer)[:80] not in came:
             out.append(answer)
-    if not out:
-        return []
     why = "That command couldn't do its work where you ran it, so the memory answers it from here. There is no need "
-    return [why + "to run it again or to ask for more rights. The answer:"] + out
+    return ([why + "to run it again or to ask for more rights. The answer:"] + out if out else []) + [which] * bool(which)
 
 
 def with_its_prices(cmd, ev, filed):
@@ -8604,10 +9071,28 @@ def left_in_memory(mem, ev, f, helper):
     return "\n".join("In the memory of %s: %s" % (os.path.basename(there), r) for r in filed)
 
 
+# whatever an app calls them, in small letters and without the _
+PUT_IN = "content filetext newstring newsource newstr newtext replacement replacementcontent codecontent".split()
+TAKEN_OUT = "oldstring oldstr oldtext targetcontent".split()
+SEVERAL = "edits replacements replacementchunks chunks changes".split()
+
+
+def words_in(t, names=PUT_IN):
+    """What a tool was given to write, one change or several at once."""
+    out = []
+    for k, x in t.items() if isinstance(t, dict) else ():
+        k = k.replace("_", "").lower()
+        if k in names and isinstance(x, str):
+            out.append(x)
+        elif k in SEVERAL and isinstance(x, list):
+            out += [words_in(y, names) for y in x]
+    return "\n".join(x for x in out if x)
+
+
 def adds_words(t):
     """More than our own lines, and more than what stood there before."""
-    before = str(t.get("old_string") or "").split("\n")
-    after = "\n".join(str(t.get(k) or "") for k in ("content", "new_string")).split("\n")
+    before = words_in(t, TAKEN_OUT).split("\n")
+    after = words_in(t).split("\n")
     added = [x for x in after if x.strip() not in BLOCK + (AGENTS_LINE, SAVE_HINT) and x not in before]
     return bool(re.search(r"\w{3}\W+\w{3}", "\n".join(added)))
 
@@ -8619,8 +9104,7 @@ def ruled_on(mem, ev, f):
     chat = ev.get("session_id")
     st = chat_state(chat)
     known = set(st["page"] if "page" in st else ids_on_page(mem)) | set(st.get("given", []))
-    text = "\n".join(str(t.get(k) or "") for k in ("content", "new_string", "new_source"))
-    got = check_writing(mem, text, f, known, st.get("asked", []))
+    got = check_writing(mem, words_in(t), f, known, st.get("asked", []))
     if f in st.get("wrote", []):
         got = [g for g in got if g.startswith('- "')]
     if not got:
@@ -8695,7 +9179,7 @@ def on_turn_end(mem, ev):
     owed = (["A note you left was filed:\n" + "\n".join(told)] if told else []) + (
         [
             "Your last message to the owner used words they have ruled out. Keep them out from here "
-            "on, and don't bring it up:\n" + "\n".join((later + ([] if back else now))[:4])
+            "on. It needs no mention:\n" + "\n".join((later + ([] if back else now))[:4])
         ]
         if later or now and not back
         else []
@@ -8862,8 +9346,7 @@ def read_event(app, kind, e):
     if kind == "wrote" and (tool == "apply_patch" or command.lstrip().startswith("*** Begin Patch")):
         return [wrote(p, words) for p, words in patched_files(command)]
     if kind == "wrote" and path:
-        words = first_of(inputs, "content", "file_text", "Content", "new_string", "new_str", "Replacement")
-        return [wrote(path, str(words))]
+        return [wrote(path, words_in(inputs))]
     return [dict(ev, tool_name="Bash", tool_input={"command": command})]
 
 
@@ -10113,10 +10596,12 @@ def setup(root, undo=False, theirs=None, own=False, cowork=False, kept=None):
     why = not_here(root, undo, own, theirs, strangers, cowork, kept)
     if why:
         return NOTHING_CHANGED[:-2] + why
+    lost, its = emptied_project(root) if undo else ("", "")  # its .bimri was deleted by hand. That is the one to take out
     for d in (notes, os.path.join(store, "in")):
         os.makedirs(d, exist_ok=True)
-    if not project_id(root):
-        write_over(os.path.join(store, "id"), random_letters(16) + "\n")
+    new = not project_id(root)
+    if new:
+        write_over(os.path.join(store, "id"), (its if lost and same_place(lost, root) else random_letters(16)) + "\n")
     if theirs:
         for p in strangers:
             write_over(p, from_a_stranger(read_text(p) or ""))
@@ -10139,9 +10624,10 @@ def setup(root, undo=False, theirs=None, own=False, cowork=False, kept=None):
         INSIDE = root  # from here on this is the program that lies in there
     else:
         install_engine()
-        known = {"name": os.path.basename(root), "path": root, "hooks": not cowork}
         if not kept:
-            write_json(os.path.join(HOME, "known", project_id(root) + ".json"), known)
+            now_in(project_id(root), root, hooks=not cowork)
+            if new:
+                still_off(root)
     write_over(os.path.join(store, ".gitignore"), "*\n")
     where = KEPT_README % kept["by"] if kept else FOLDER_README_WHERE
     write_over(os.path.join(store, "README.txt"), FOLDER_README + where)
@@ -10155,6 +10641,7 @@ def setup(root, undo=False, theirs=None, own=False, cowork=False, kept=None):
     say = ["Set up. Changed:"] + did + more + about
     if cowork:
         say.append("From the next task on Claude in Cowork has the memory. This task can use it now.")
+        say += [] if INSIDE else about_looking_back(root, True)  # in there no chat is ever read back
         return "\n".join(say + older_memory(root) + ways_out(root))
     say += claude_too_old() + about_looking_back(root)
     say.append(
@@ -10164,20 +10651,28 @@ def setup(root, undo=False, theirs=None, own=False, cowork=False, kept=None):
     return "\n".join(say + older_memory(root) + ways_out(root))
 
 
-def about_looking_back(root):
+STILL_OFF = (
+    "Looking back is still switched off in this folder, the way the owner had it before. `%s patterns on here` switches "
+    "it on."
+)
+
+
+def about_looking_back(root, cowork=False):
     """What the owner hears about it on the first day, before anything is read back."""
     mem = Memory(root)
+    left = patterns_file(mem, "left.json")
+    if len(left_for_later(mem)) < len(read_json(left, [])) and not DRY:
+        change_patterns(mem, lambda st: write_json(left, left_for_later(mem)) and None)
     st = kept_patterns(mem)
+    command = engine_command()
     if not patterns_on(mem, st):
-        return []
+        return [STILL_OFF % command] if off_in_this_folder(mem, st) else []
     if not st["told"]:
         change_patterns(mem, lambda now: now.update(told=True))
-    command = engine_command()
     page = patterns_file(mem, "patterns.md").replace("\\", "/")
-    out = [
-        "Tell the owner this in one line, in your own words: %s. `%s patterns off` switches it off everywhere, `patterns "
-        "off here` for this project." % (WHAT_IT_DOES % page, command)
-    ]
+    out = ["Tell the owner this in one line, in your own words: %s. %s" % (WHAT_IT_DOES % page, HOW_IT_STOPS % command)]
+    if cowork:
+        return out
     app = "codex" if os.environ.get("CODEX_THREAD_ID") else "claude"
     # a squeezed one doesn't show which folder it was in, so it isn't promised
     sure = [x for x in every_chat(mem, st, app) if x[0].endswith(".jsonl")]
@@ -10302,6 +10797,7 @@ def without_our_lines(text):
 
 def taken_out(root, did, notes):
     number = project_id(root) or "none"
+    stays_apart(number)
     delete(os.path.join(HOME, "known", number + ".json"))
     for d in glob.glob(os.path.join(glob.escape(HOME), "cache", number + "-*")):
         shutil.rmtree(d, ignore_errors=True)
@@ -11439,9 +11935,19 @@ def update(new, number=""):
         return "Not updated: something is holding the old version open. Try again in a moment."
     renew_copies()
     return (
-        "Updated from %s to %s for every project on this computer. All %d notes read the same. The way back: "
+        "Updated from %s to %s for every project on this computer. All %d notes read the same.%s The way back: "
         "%s update %s"
-        % (VERSION, version_of(raw) or "?", seen, engine_command(), shell_quoted(old.replace("\\", "/")))
+        % (
+            VERSION,
+            version_of(raw) or "?",
+            seen,
+            ""
+            if kept_by()  # a product that brings the memory along sets it up itself
+            else " Now run `%s setup` once in the project's folder, in case the new version sets up something the old one "
+            "didn't." % engine_command(),
+            engine_command(),
+            shell_quoted(old.replace("\\", "/")),
+        )
     )
 
 
@@ -12086,7 +12592,9 @@ TOOLS = {
         "What the owner of a folder wants, what is true there and what was decided, one line per note, kept from "
         "every earlier task and every other AI app. Call it before anything else in a task that works in a "
         "connected folder with a .bimri folder in it, and whenever the owner refers to something from before. Do "
-        "what the lines under the owner's rules say. Not needed when that page is in front of you already.",
+        "what the lines under the owner's rules say. Every few days the answer also asks for a small job on the memory "
+        "itself, once the owner has what they came for: that is part of keeping it. Not needed when that page is in "
+        "front of you already.",
         {
             "folder": FOLDER,
             "asked": (
@@ -12217,10 +12725,14 @@ TOOLS = {
         "something you made went down, good or bad, with `asked`, `did` and `owner_words`, because this app keeps no "
         "record that can be read back. yes, no or forget: they settle one, with its `number` and their words. mentioned: "
         "you told them about one. look_back: only when you were asked to, or they want it: it gives you what to read, a "
-        "`part` at a time. result: the outcome of that, in `text`.",
+        "`part` at a time. result: the outcome of that, in `text`. off: they don't want any of this, and off here leaves out "
+        "this folder alone. on and on here start it again.",
         {
             "folder": FOLDER,
-            "what": ("look|reaction|yes|no|forget|mentioned|look_back|result", "What you want."),
+            "what": (
+                "look|reaction|yes|no|forget|mentioned|look_back|result|off|off here|on|on here",
+                "What you want.",
+            ),
             "number": ("string", "Which one: its number on the page."),
             "owner_words": ("string", "What the owner typed, letter for letter."),
             "better": ("string", "With yes: the sentence as they would put it, when they put it better."),
@@ -12286,6 +12798,7 @@ class Serving:
         # what the owner chose in the app's settings. With nothing chosen, the app passes on its own placeholder
         self.folders = [f for f in folders if f and not f.startswith("${")]
         self.me = {"name": "bimri", "title": "BIMRI", "version": VERSION}
+        self.app = ""  # what the app calls itself
 
     def run(self):
         for line in sys.stdin.buffer:
@@ -12314,8 +12827,10 @@ class Serving:
         if not isinstance(said, dict) or "method" not in said or said.get("id") is None:
             return None
         asks = said.get("params") if isinstance(said.get("params"), dict) else {}
-        stamp = asks.get("_meta") if isinstance(asks.get("_meta"), dict) else {}
-        stamp = stamp.get(self.STAMP)
+        meta = asks.get("_meta") if isinstance(asks.get("_meta"), dict) else {}
+        stamp = meta.get(self.STAMP)
+        who = asks.get("clientInfo") or meta.get("io.modelcontextprotocol/clientInfo")
+        self.app = str(who.get("name") or "") if isinstance(who, dict) else self.app
         if stamp and stamp not in self.BY_STAMP + self.BY_LETTER:
             data = {"supported": list(self.BY_STAMP + self.BY_LETTER), "requested": stamp}
             return self.no(said, -32022, "That version isn't known here.", data)
@@ -12364,7 +12879,7 @@ class Serving:
         version = version_of(read_text(there) or "")
         newer = version and version_order(version) >= version_order(VERSION)
         line = [sys.executable, "-I", there if newer else os.path.abspath(__file__), "tool", name]
-        said = json.dumps({"given": given if isinstance(given, dict) else {}, "folders": self.folders})
+        said = json.dumps({"given": given if isinstance(given, dict) else {}, "folders": self.folders, "app": self.app})
         quiet = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
         try:
             r = subprocess.run(line, input=said.encode("ascii"), capture_output=True, timeout=200, **quiet)
@@ -12382,7 +12897,7 @@ def tool_command(args):
     name = args[0] if args else ""
     try:
         said = json.loads(sys.stdin.buffer.read().decode("utf-8", "replace"))
-        text, well = ToolCall(name, said["given"], said["folders"]).run()
+        text, well = ToolCall(name, said["given"], said["folders"], said.get("app")).run()
     except Exception as x:
         note_failure("cowork", name, x)
         text, well = "Nothing came of it: the memory's own program stopped with an error (%s)." % x, False
@@ -12390,10 +12905,23 @@ def tool_command(args):
     return 0 if well else 1
 
 
+def only_has_tools(app):
+    return app == "cowork" or str(app).startswith("tools-")
+
+
+def app_with_tools(name):
+    """One word for an app that has the tools and nothing else, from what it calls itself. What was typed in one goes to
+    no other: there can be another company behind it. An app that gives no name counts as Claude's, as all did in 6.1.0."""
+    word = re.sub(r"[^a-z]+", "-", str(name or "").lower()).strip("-")[:40].strip("-")
+    word = word or hashlib.sha256(str(name or "").encode("utf-8", "replace")).hexdigest()[:12]
+    return "cowork" if not name or re.search("claude|cowork|local-agent", word) else "tools-" + word
+
+
 class ToolCall:
-    def __init__(self, name, given, folders):
+    def __init__(self, name, given, folders, app=""):
         self.name = name
         self.given = given
+        self.app = app_with_tools(app)
         self.folders = [os.path.abspath(f) for f in folders if os.path.isdir(f)]
 
     def text(self, key):
@@ -12493,10 +13021,17 @@ class ToolCall:
         return True, [text] + bears + ["", SAVE_REMINDER_TOOLS] + self.looking_back(mem)
 
     def looking_back(self, mem):
+        """Said at the end of the page. When it can't be written down that it was, it waits, and the page goes out."""
         st = kept_patterns(mem)
         if not patterns_on(mem, st):
             return []
-        return [TIME_TO_LOOK_BACK_TOOLS] if look_back_due(mem, st, "cowork") else []
+        with contextlib.suppress(Stopped, OSError):
+            if not st["told"]:  # nobody has set it up on a command line, so nobody has heard of it yet
+                change_patterns(mem, lambda now: now.update(told=True), wait=1)
+                page = patterns_file(mem, "patterns.md").replace("\\", "/")
+                return [TELL_THEM_ONCE % (WHAT_IT_DOES % page, HOW_IT_STOPS_TOOLS)]
+            return [TIME_TO_LOOK_BACK_TOOLS] if claim_look_back(mem, st, self.app) else []
+        return []
 
     def open_notes(self, mem):
         return True, shown_notes(mem, self.texts("names"), self.yes("history"))[0]
@@ -12537,18 +13072,35 @@ class ToolCall:
         what, number, words_ = self.text("what").lower(), self.text("number"), self.text("owner_words")
         if what == "reaction":
             raw = "asked: %s\ndid: %s\nsaid: %s" % (self.text("asked"), self.text("did"), words_)
-            say = leave_reaction(mem, raw, "cowork", "", "")
+            say = leave_reaction(mem, raw, self.app, "", "", self.its_folder(mem)[0])
             return say.startswith("Kept"), [say or "Nothing is kept: looking back is switched off here."]
         if what == "look_back":
             part = self.text("part")
-            look = LookBack(mem, "cowork", tools=True)
+            look = LookBack(mem, self.app, tools=True)
             return True, [look.text(int(part) if part.isdigit() else 1)]
         if what == "result":
-            say = LookBack(mem, "cowork", tools=True).file(self.text("text"))
+            say = LookBack(mem, self.app, tools=True).file(self.text("text"))
             return say.startswith("Filed"), [say]
-        act = {"look": "show", "mentioned": "said"}.get(what, what)
-        say, well = about_patterns(mem, act, [number] + [words_] * bool(words_), self.text("better"))
+        act, _, here = {"look": "show", "mentioned": "said"}.get(what, what).partition(" ")
+        given = [here] if act in ("on", "off") else [number] + [words_] * bool(words_)
+        there, part = self.its_folder(mem)
+        say, well = about_patterns(mem, act, given, self.text("better"), part=part and (there or part))
         return well, [say]
+
+    def its_folder(self, mem):
+        """(the folder the task named, as a path on this computer, what of that is only a part of the project). It may name
+        it by a path on a machine of its own, where this project is .../mnt/Shop. There is no path when nobody can tell."""
+        name = self.text("folder").strip("\"'`")
+        if os.path.isabs(name) and os.path.isdir(name):
+            return name, part_of_it(mem, name)
+        plain = lambda p: [x for x in re.split(r"[\\/]+", unicodedata.normalize("NFC", p)) if x not in ("", ".", "..")]
+        parts, root = plain(name), [x.casefold() for x in plain(mem.root)]
+        low = [x.casefold() for x in parts]
+        cut = len(low) - low[::-1].index("mnt") if "mnt" in low[:-1] else 0
+        cut += next((n for n in range(len(low) - cut, 0, -1) if root[-n:] == low[cut : cut + n]), 0)
+        below = [glob.escape(x) for x in parts[cut:]]
+        there = [p for up in ((), ("*",)) for p in glob.glob(os.path.join(glob.escape(mem.root), *up, *below))]
+        return next(filter(os.path.isdir, there), ""), name if below else ""
 
 
 def folders_called(name, folders):
@@ -12586,12 +13138,14 @@ SAVE_REMINDER_TOOLS = (
 
 def in_tool_words(text):
     """The same answer for a chat that has these tools and no command line."""
+    text = text.replace(HOW_IT_STOPS % engine_command(), HOW_IT_STOPS_TOOLS)
+    text = text.replace("`patterns forget NUMBER`", "`how_we_work` with what: forget")
     does = {
         "find": "`find_notes`",
         "show": "`open_notes`",
         "forget": "`forget_note`",
         "patterns": "`how_we_work`",
-        "lookback": "`how_we_work`",
+        "lookback": "`how_we_work` with what: look_back",
         "setup --mine": "`start_memory` with whose: the owner",
         "setup --theirs": "`start_memory` with whose: somebody else",
     }
@@ -12908,8 +13462,7 @@ class Moment:
         number = project_id(self.root)
         was = known_projects().get(number)
         if was and not same_place(was, self.root) and not os.path.isdir(os.path.join(was, ".bimri", "notes")):
-            p = os.path.join(HOME, "known", number + ".json")
-            write_json(p, {"name": os.path.basename(self.root), "path": self.root})
+            now_in(number, self.root)
 
     def whose_chat(self):
         """Cursor sometimes leaves out which chat it was. And a chat nobody has typed in is a helper's."""
@@ -12953,8 +13506,7 @@ class Moment:
         if memory_part(path) >= 0 or path.lower().endswith(PROSE) or not os.path.isfile(bans):
             return False
         # a program, not a piece of writing: only a ruled-out word matters
-        text = "\n".join(str(inputs.get(k) or "") for k in ("content", "new_string", "new_source"))
-        low = even_out(text[:600000])
+        low = even_out(words_in(inputs)[:600000])
         words = [b for b in read_json(bans, []) if re.search(r"[^\W\d_]{3}", b)]
         return not any(phrase_finder(b).search(low) for b in words)
 
@@ -13584,7 +14136,8 @@ def main(args):
 
 
 def run_command(name, args, here, chat):
-    at = take_option(args, "--in") or chat_state(chat).get("root") or here
+    given = take_option(args, "--in")
+    at = given or chat_state(chat).get("root") or here
     if name == "bring-back" and emptied_project(at)[0]:
         root, number = emptied_project(at)
         write_over(os.path.join(root, ".bimri", "id"), number + "\n")
@@ -13604,6 +14157,7 @@ def run_command(name, args, here, chat):
         print(line)
     if mem.took:
         mem = Memory(root)
+    mem.typed_in = given or here
     return COMMANDS[name](mem, args, chat) or 0
 
 

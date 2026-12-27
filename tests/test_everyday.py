@@ -464,7 +464,7 @@ def typed():
     r = b.drop("c", "last", "They want prices last.\n> put the prices last please\n")
     check(
         "a refused quote sends nobody back to the owner",
-        "ask" not in r.lower() and "letter for letter" in r,
+        not re.search(r"\bask(s|ed|ing)?\b", r.lower()) and "letter for letter" in r,
         r,
     )
     b2 = Computer("typed-cli")

@@ -14,7 +14,6 @@ from helpers import (
     ENGINE,
     PYTHON,
     SHARED,
-    VERSION5,
     Apps,
     Computer,
     Locked,
@@ -22,6 +21,7 @@ from helpers import (
     load,
     main,
     pages,
+    put_in_version5,
     read,
     wipe,
     write,
@@ -93,16 +93,7 @@ def template():
         os.path.join(s, ".claude", "settings.local.json"),
         '{"permissions": {"allow": ["Bash(git status)"]}}\n',
     )
-    for _ in range(6):  # version 5 gives Python five seconds to start, and a busy computer may need more
-        r = subprocess.run(
-            [PYTHON, os.path.join(VERSION5, "bimri-engine.py"), "install", "--target", s],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-        )
-        if "five-second" not in r.stdout + r.stderr:
-            break
-    assert r.returncode == 0, r.stdout + r.stderr
+    put_in_version5(s)
     x = json.load(open(os.path.join(s, ".claude", "settings.local.json")))
     x["hooks"] = json.load(open(os.path.join(s, ".bimri", "hooks.claude.local.json")))["hooks"]
     write(os.path.join(s, ".claude", "settings.local.json"), json.dumps(x, indent=2))
@@ -491,13 +482,7 @@ def older():
 def never_used():
     """Version 5 was put in and nothing was ever saved with it."""
     b = Computer("m-never-used", setup=False)
-    r = subprocess.run(
-        [PYTHON, os.path.join(VERSION5, "bimri-engine.py"), "install", "--target", b.folder],
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-    )
-    assert r.returncode == 0, r.stdout + r.stderr
+    put_in_version5(b.folder)
     r = b.run("move-in", program=ENGINE)
     check("it moves at once, with nothing to sort", "Moved." in r and b.code == 0, r)
     b.start("c")
@@ -507,10 +492,7 @@ def never_used():
     b = Computer("m-never-used-back", setup=False)
     shutil.rmtree(b.folder)
     os.makedirs(b.folder)
-    subprocess.run(
-        [PYTHON, os.path.join(VERSION5, "bimri-engine.py"), "install", "--target", b.folder],
-        capture_output=True,
-    )
+    put_in_version5(b.folder)
     before = tree(b.folder)
     b.run("move-in", program=ENGINE)
     r = b.run("go-back")
