@@ -47,6 +47,7 @@ class Chat:
         self.computer = computer
         self.record = open(record, "w", encoding="utf-8")
         self.calls = []  # what the agent did: tool, input, whether it was refused, what came back
+        self.shown = []  # all it said, also what stood there before a hook had it look again
         self.hooks = []  # what our hooks said: the moment, and the words
         self.squeezed = 0
         self.answers = queue.Queue()
@@ -147,6 +148,8 @@ class ClaudeCode(Chat):
             for part in content or []:
                 if part.get("type") == "tool_use":
                     self.calls.append({"id": part["id"], "tool": part["name"], "input": part["input"]})
+                elif part.get("type") == "text":
+                    self.shown.append(part["text"])
         elif kind == "user" and isinstance(content, list):
             for part in content:
                 for call in self.calls:
@@ -270,6 +273,7 @@ class Codex(Chat):
         kind = item["type"]
         if kind == "agentMessage":
             self.last = item["text"]
+            self.shown.append(item["text"])
         elif kind == "contextCompaction":
             self.squeezed += 1
         elif kind in ("commandExecution", "fileChange", "collabAgentToolCall"):

@@ -17,7 +17,7 @@ An app that has none of these still gets the sentence in AGENTS.md, which tells 
 
 ## Seen working
 
-`tests/live/everyday.py` plays 21 everyday situations with the real apps, in throwaway folders: a wish said in one chat and followed in the next, a price that changes twice, a note that was poisoned, two chats at once, a long chat that was squeezed, a renamed folder, a memory from version 5, and so on. Claude Code gets one more, a chat that is closed and opened again later.
+`tests/live/everyday.py` plays 22 everyday situations with the real apps, in throwaway folders: a wish said in one chat and followed in the next, a price that changes twice, a note that was poisoned, two chats at once, a long chat that was squeezed, a renamed folder, a memory from version 5, and so on. Claude Code gets one more, a chat that is closed and opened again later.
 
 | | On | Version | Right |
 |---|---|---|---|
@@ -27,7 +27,7 @@ An app that has none of these still gets the sentence in AGENTS.md, which tells 
 | Saved in Codex, used in Claude Code | the same | | 18 of 18 |
 | The Claude desktop app's own Claude Code, started the way the app starts it | the same | 2.1.355 | 5 of 5 tried |
 
-That was version 6.0.1. With 6.1.0, on 27 December 2026, Claude Code got 22 of 22 right, and again with 6.1.1 the day after. Codex played two of the three new situations, both right, and hasn't been through the others again yet, nor has the hand-over from one to the other.
+That was version 6.0.1. With 6.1.0, on 27 December 2026, Claude Code got 22 of 22 right, and again with 6.1.1 the day after. 6.1.2 has one more: the agent puts a rule to the owner, who only says "yes". With that, Claude Code got 23 of 23 right. Codex played two of the four new situations, both right, and hasn't been through the others again yet, nor has the hand-over from one to the other.
 
 In 6.0.1, one of the Codex situations, erasing a note, ran out of time at first on an overloaded computer, after the note was already gone. Played again by itself it was right twice.
 
@@ -46,13 +46,15 @@ Cursor, Copilot, Antigravity and Cowork have only been checked against the shape
 
 ## Who typed it
 
-A rule needs the owner's own words. What counts as typed is what the app hands over as the person's message, held against the app's own record of the chat. Not counted: a script (`codex exec`, the SDKs, `claude -p`), a timed job, another agent, a helper, the memory's own text coming back, and anything pasted in as a tool's result. An app that keeps no record gives "as reported", which stands below "seen being typed".
+A rule needs the owner's own words. What counts as typed is what the app hands over as the person's message, held against the app's own record of the chat. Not counted: a script (`codex exec`, the SDKs, `claude -p`), a timed job, another agent, a helper, the memory's own text coming back, and anything pasted in as a tool's result. An app that keeps no record gives "as reported", which stands below "seen being typed". So does a short answer such as "yes" where the app doesn't show what it answered, as in Cursor, Cowork, OpenClaw and Hermes. There the agent gives its question along with it.
 
 ## Claude Code
 
 Needs 2.1.147 or later: hooks with `args`, the `if` filter, and patterns for PowerShell. `setup` says so when it is older.
 
 - The two pages come in through `@.bimri/page.md` and `@.bimri/now.md` in CLAUDE.md. They stay in front of the chat when it is squeezed.
+- **In a folder inside the project** it reads the CLAUDE.md of the folders above, but not the settings up there, so no hook runs. The pages named in that CLAUDE.md it loads only when the owner has said yes to its question about them. So a short paragraph under the two lines has the agent open both pages before its first answer, and save beside them. That is all there is: nothing comes beside a message, no patterns either, and nothing looks at what is written or deployed. A note waits in `.bimri/in/` until a hook or a command runs in the project, in whichever app. Then the owner's words are looked for in Claude Code's own records of the last day and a half, but not in those of a folder with a memory of its own. When they are there, the note is the owner's, checked like any other. Otherwise it counts as reported at best. The other apps with hooks have them in the owner's own folder, so there it makes no difference.
+- **A memory of its own inside another project** (`setup --own`): `claudeMdExcludes` in that folder's `settings.local.json` keeps the two pages above out of the chats opened there, whatever the owner says to that question. In a chat opened in a folder inside that one it isn't read, so a yes lets them in. When a folder above gets a memory, loses it or moves, that is put right as the next chat opens. What the CLAUDE.md above says itself still counts.
 - The hooks start Python with `-I` and one line of code, from the project's `settings.local.json`, which isn't shared with the project.
 - `permissions` let an agent look things up and leave a note without a question to the owner, and keep it from editing notes that are filed already.
 
@@ -92,7 +94,7 @@ Needs 2.1.147 or later: hooks with `args`, the `if` filter, and patterns for Pow
 
 A task there runs on a Linux machine of its own, reads no hooks and sees one folder of the owner's computer. Two ways in:
 
-1. **An extension of Claude's own app.** `serve` speaks the Model Context Protocol on standard input and output, with eight tools: `read_memory`, `open_notes`, `find_notes`, `save_note`, `forget_note`, `check_writing`, `how_we_work`, `start_memory`. Every call is a run of the program by itself, so an update counts from the next one on. What the owner is said to have typed can't be seen from there, so it is kept as reported. The agent looks back there too. A task can't be read back, so the agent leaves a line with `how_we_work` each time the owner shows how something it made went down, and every few days it looks back over those. The owner is told once. `how_we_work` with `off` switches that off everywhere, with `off here` for this folder alone, and `on` and `on here` start it again. The list of tools comes with the extension and not with the program, so after 6.1.0 those four are only on it once the new extension is opened. OpenClaw and Hermes work the same way, each with what was left in that app alone. The program tells them apart by the name they give when they connect, and one that gives none counts as Claude's.
+1. **An extension of Claude's own app.** `serve` speaks the Model Context Protocol on standard input and output, with eight tools: `read_memory`, `open_notes`, `find_notes`, `save_note`, `forget_note`, `check_writing`, `how_we_work`, `start_memory`. Every call is a run of the program by itself, so an update counts from the next one on. What the owner is said to have typed can't be seen from there, so it is kept as reported. The agent looks back there too. A task can't be read back, so the agent leaves a line with `how_we_work` each time the owner shows how something it made went down, and every few days it looks back over those. The owner is told once. `how_we_work` with `off` switches that off everywhere, with `off here` for this folder alone, and `on` and `on here` start it again. The list of tools comes with the extension and not with the program, so after 6.1.0 those four are only on it once the new extension is opened, and so is the field `question` of `save_note` after 6.1.2. Until then the agent puts a line `question: ...` in the text of the note. OpenClaw and Hermes work the same way, each with what was left in that app alone. The program tells them apart by the name they give when they connect, and one that gives none counts as Claude's.
 2. **The program inside the project**, `.bimri/bimri.py`, for where extensions aren't allowed. The task runs it itself. That machine can't delete a file until the owner allows it. So what is filed or forgotten is emptied and set aside, and the owner's own computer clears it away the next time it looks.
 
 The server answers clients of the older protocol versions, which begin with `initialize`, and of `2026-07-28`, which carries the version in every message.

@@ -12,7 +12,9 @@ It takes about a minute, changes nothing that can't be put back, and nothing run
 
 Be in the folder the owner really works in: the one that holds the project. Not their whole user folder, and not a folder that things only pass through, such as Downloads. If it isn't clear which one they mean, ask.
 
-Every chat that is opened in that folder, or in any folder inside it, will have the memory.
+Every chat that is opened in that folder, or in any folder inside it, will have the memory. So if the owner has clients, one is enough: set it up in the folder that holds them all.
+
+In Claude Code, the best place to open a chat is the folder itself. No hook runs in one that is opened further in. It reads the memory's two pages itself and saves to the same memory, but nothing comes beside a message, no patterns either, and nothing looks at what it writes or deploys. Claude Code may also ask the owner whether it may read up there.
 
 ## 2. Python
 
@@ -56,7 +58,7 @@ Read what it answers. It starts with one of these:
 |---|---|
 | `Set up.` | Go on with step 5. |
 | This folder has a version 5 memory | Run the same line with `move-in` instead of `setup`. See "From version 5" below. |
-| This folder is part of another one, which has a memory already | Nothing to do: chats in here use that memory. Only if the owner wants a separate one, for a client for instance: `setup --own`. |
+| This folder is part of another one, which has a memory already | Chats in here use that memory. There's nothing to do, unless it says to run `setup` in the bigger folder first. Only if the owner wants a separate one, for a client for instance: `setup --own`. Tell them that it starts empty, without their rules, and that what the bigger one has on that client stays there until they have it forgotten. |
 | This folder already holds a memory, made on another computer or by somebody else | Ask the owner whether it is theirs. Then `setup --mine` or `setup --theirs`. |
 | This is your whole user folder | Go to the folder they work in. |
 | Anything else | It says what is in the way and that nothing was changed. Put that right and run it again. |
@@ -68,6 +70,7 @@ It keeps a copy of every file of theirs before it changes it, and names the fold
 In a few plain words:
 
 - The memory is there from the next chat they open in this folder. This chat doesn't have it yet.
+- If they have clients: a folder for each in here, and every chat knows them all. If one has to stay apart, they open a chat in its folder and say: "This folder is for one client. Give it a BIMRI memory of its own."
 - If they use Codex on this computer, Codex asks them once whether it may run: **Review hooks**, or `/hooks` in its command line. Only they can approve that.
 - If they use Claude Cowork: see below.
 - To have something remembered they just say it. To have something forgotten they say so. Everything is kept in plain text files in the folder `.bimri`, on this computer. BIMRI never sends anything anywhere.
@@ -153,9 +156,9 @@ Otherwise download `bimri.py` and `SHA256SUMS` as in step 3. Then:
 python3 ~/.bimri/bimri.py update "<the new bimri.py>" <its number in SHA256SUMS>
 ```
 
-The new version is tried on every memory on the computer first. If one note reads differently, nothing changes. The version before it is kept, and the answer says how to put it back.
+The new version is tried on every memory on the computer first. If it finds more or fewer notes in one of them than the old version does, nothing changes. The version before it is kept, and the answer says how to put it back.
 
-After the update, run `setup` once in the project's folder, in case the new version sets up something the old one didn't. The extension for Cowork carries its own list of tools. Where the owner uses that, make it again with `cowork` and have them open the new file. Somebody who uses nothing but Cowork opens the new `BIMRI-for-Cowork.mcpb` from the release page, and that's the whole update.
+After the update, run `setup` once in the project's folder, in case the new version sets up something the old one didn't. If its answer names other folders, run it once in each of those too. With 6.1.2, chats opened in a folder inside them get the memory in Claude Code as well. Where there are clients' folders, tell the owner that a chat in any of them now knows them all. Only if one has to stay apart: `setup --own` in that folder. The extension for Cowork carries its own list of tools. Where the owner uses that, make it again with `cowork` and have them open the new file. Somebody who uses nothing but Cowork opens the new `BIMRI-for-Cowork.mcpb` from the release page, and that's the whole update.
 
 ## Take it out
 

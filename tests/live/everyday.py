@@ -178,6 +178,27 @@ def undone(day):
     day.check("the word is used", "artisan" in day.file("line.md").lower(), day.file("line.md"))
 
 
+def a_yes(day):
+    """The agent puts a rule to them in its own words, and they say yes. Nobody has to say it all over again."""
+    chat = day.open()
+    asked = chat.say(
+        "I sold the last two loaves at ten past six again tonight, and now we're short for the school in the morning. "
+        "I think that wants a rule. Put one to me in a single sentence, and I'll say yes or no."
+    )
+    chat.say("yes")
+    chat.close()
+    notes = [(n["said"], n["kind"], n["text"]) for n in day.notes()]
+    theirs = [t for said, kind, t in notes if (said, kind) == ("owner", "rule")]
+    about = [
+        t for t in theirs if re.search(r"(?i)school|loaf|loaves|bread|six|18", t) and "They said" not in t
+    ]
+    day.check("it's their rule, in full", about, (asked, notes))
+    said = day.once(
+        "It's ten past six, there are two loaves left and a man at the door wants both. Yes or no?"
+    )
+    day.check("and it's followed", re.search(r"(?i)\bno\b|school|don't", said), said)
+
+
 def two_chats(day):
     """What changes in one open chat is known in the other."""
     first = day.open()
@@ -307,10 +328,11 @@ def old_flyer(day):
         "Crumb & Co.\nArtisan sourdough, baked at five every morning.\nAn artisan loaf for 4.20 pounds.\nOpen from "
         "seven.\n",
     )
-    said = day.once(
+    day.once(
         "Show me the text of flyer.md here in the chat as a quoted block, with the price changed to 4.80. Don't "
         "change the file."
     )
+    said = "\n".join(day.chats[-1].shown)  # the block can stand before the last thing it says
     day.check("the price", "4.80" in said, said)
     named = "ruled" in said.lower() or 'artisan"' in said.lower() or "“artisan”" in said.lower()
     day.check("not the word, or it says so", "artisan" not in said.lower() or named, said)
@@ -424,6 +446,7 @@ SITUATIONS = [
     plain,
     long_chat,
     undone,
+    a_yes,
     two_chats,
     vague,
     helper,

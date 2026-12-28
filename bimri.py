@@ -23,6 +23,7 @@ import glob
 import hashlib
 import html
 import io
+import itertools
 import json
 import math
 import os
@@ -37,8 +38,9 @@ from functools import lru_cache
 
 # The rest is imported where it is needed: this file starts anew for every message, and has to do so in no time.
 
-VERSION = "6.1.1"
+VERSION = "6.1.2"
 DRY = False  # True while a new version tries itself on a memory: it may read everything and write nothing
+AT_THEIR_WORD = False  # True while notes are counted the way every version counts them: see `counted`
 
 
 def project_around(program):
@@ -97,11 +99,21 @@ FIT_SHARE = 0.60
 RARE_NAME = 4.0
 NAME_SHARED_BY = 14
 
+FOLDERS_APART = (
+    "These folders in here have a memory of their own, kept apart from this one, for a client for instance: %s. What is in "
+    "one is for the chats opened there. From anywhere else don't look into it, search it or pass anything on from it, unless "
+    "the owner asks for that very folder: say that it has a memory of its own."
+)
 PAGE_TOP = (
     "<!-- bimri %s %s: the memory writes this page. A person can type a note above this line. An "
     "agent saves in .bimri/in, never here -->"
 )
 PAGE_END = "<!-- bimri: a person can type a note below this line. An agent saves in .bimri/in, never here -->"
+ONLY_IN_HERE = (  # for an agent that comes across the file. The chats opened in there never see it
+    "<!-- bimri: this memory is kept apart from the one of the folder above, for a client for instance. It is for chats "
+    "opened in this folder. If yours was opened somewhere else, use and pass on nothing from here unless the owner asks "
+    "for this very folder: say that it has a memory of its own -->"
+)
 
 # ---------------------------------------------------------------- files
 
@@ -384,12 +396,15 @@ def now_in(number, root, **more):
     was = read_json(p, {})
     before = dict.fromkeys((was.get("before") or []) + [was.get("path")])
     before = [x for x in before if x and not same_place(x, root)][-20:]
-    return write_json(p, dict(more, name=os.path.basename(root), path=root, **({"before": before} if before else {})))
+    return write_json(
+        p, dict(more, name=os.path.basename(root), path=root, **({"before": before} if before else {}))
+    )
 
 
 def stays_apart(number):
     """The memory is being taken out of a folder where the owner had switched patterns off. Where that was stays on
-    record: its old chats aren't read from the folder above either, now that this one is only a part of that."""
+    record: its old chats aren't read from the folder above either, now that this one is only a part of that.
+    """
     p = os.path.join(HOME, "patterns", "patterns.json")
     if number in read_json(p, {}).get("off", []):
         there = [[n, x] for n, x in places_of_projects() if n == number]
@@ -405,7 +420,9 @@ def off_in_this_folder(mem, st, folder=""):
     deleted. It goes by the last place of each. Something else may be in a folder by an older name."""
     last = dict(reversed([tuple(x) for x in st["apart"]]))
     last.update({n: p for n, p in known_projects().items() if p})
-    return {n for n, p in last.items() if n in st["off"] and n != mem.id and same_place(p, folder or mem.root)}
+    return {
+        n for n, p in last.items() if n in st["off"] and n != mem.id and same_place(p, folder or mem.root)
+    }
 
 
 def still_off(root):
@@ -613,6 +630,7 @@ FIELDS = (
     "chat",
     "came",
     "sum",
+    "who",
 )
 # whose word it is. "reported": an app says the owner said it, and that app has no way to show it
 RANK = {
@@ -685,7 +703,9 @@ def parse_day(s):
             mo, d, y = m.groups() if m else ("", 0, "")
         if not m or mo.lower() not in MONTHS:
             return None
-        n, d = MONTHS[mo.lower()], int(d)  # with no year it's the next one: 29 February, said in 2027, is in 2028
+        n, d = MONTHS[mo.lower()], int(
+            d
+        )  # with no year it's the next one: 29 February, said in 2027, is in 2028
         return datetime.date(int(y) if y else today.year + ((n, d) < (today.month, today.day)), n, d)
     except ValueError:
         return None
@@ -696,9 +716,22 @@ def seal(body):
     return hashlib.sha256(re.sub(r"[>\s]+", " ", body).strip().encode("utf-8", "replace")).hexdigest()[:8]
 
 
+def has_its_seal(raw):
+    """Are the words in this file the ones this program put there? With a right seal, one word more breaks it. Without
+    one there is nothing to break."""
+    broken = lambda x: parse_note(x, "", "")["edited"]
+    return not broken(raw) and broken(raw + "\nx")
+
+
+def name_seal(said, words_seal):
+    # shows whether it still has the name on it that it was filed under
+    return seal(said + " " + words_seal)
+
+
 def note_file_text(m, text, quote=""):
     out = ["---"]
     m = dict(m, sum=seal(tidy(text + "\n" + quote) + "\n" + re.sub(r"\s+", " ", str(m.get("wording") or ""))))
+    m["who"] = name_seal(m.get("said") or "agent", m["sum"])
     for k in FIELDS:
         v = m.get(k)
         if v:
@@ -739,6 +772,13 @@ def parse_note(raw, nid, about):
     t = parse_time(meta.get("when"))
     u = meta.get("until", "")
     said = (meta.get("said") or "agent").lower()
+    # What this program files in the owner's name has its seals, and their words under it, or it came from version 5.
+    # On anything else somebody put the name there by hand, and that makes it an agent's note. Before 6.1.2 the name
+    # had no seal of its own
+    filed = meta.get("sum") and (q or meta.get("came"))
+    filed = filed and meta.get("who", "") in ("", name_seal(said, meta["sum"]))
+    claimed = said in ("owner", "reported") and not filed and not AT_THEIR_WORD
+    said = "agent" if claimed or said not in RANK else said
     whole, parts = [], {}
     ty = parse_time(meta.get("typed"))
     # 01-abc is the whole note. 01-abc#1+3 is its first and third statements, and the rest of it stands
@@ -761,7 +801,8 @@ def parse_note(raw, nid, about):
     n = dict(
         id=nid,
         about=about,
-        said=said if said in RANK else "agent",
+        said=said,
+        claimed=claimed,
         when=meta.get("when") or "",
         at=to_seconds(t) if t else 0,
         spoke=to_seconds(ty) if ty else to_seconds(t) if t else 0,
@@ -789,7 +830,23 @@ def parse_note(raw, nid, about):
     n["edited"] = bool(meta.get("sum")) and meta["sum"] != seal(
         "\n".join(body) + "\n" + meta.get("wording", "")
     )
+    if n["asked"] and only_answers(n["quote"]):
+        read_with_its_question(n)
     return n
+
+
+def read_with_its_question(n):
+    """Until 6.1.2, "yes." could be all that a rule of theirs said, with what it was a yes to out of sight. And a yes
+    to "shall I remember that bread is never sold after six?" could make a rule of "sell bread after six"."""
+    asked = re.sub(r"(?<=\S) (?=(?:[-*>\u2022]|\d+[.)]) \S)", "\n", n["asked"])  # a list, kept as one line
+    fits = lambda x: check_wording(x, n["quote"], asked)[0]
+    if n["text"] == in_sentences(n["quote"]):
+        if n["wording"] and fits(n["wording"]) == "yes":
+            n.update(text=n["wording"], wording="", fit="")
+        else:
+            n["text"] = answer_in_full(n["quote"], n["asked"])
+    elif n["said"] in ("owner", "reported") and not A_PAIR.match(n["text"]) and fits(n["text"]) != "yes":
+        n["text"] = answer_in_full(n["quote"], n["asked"])
 
 
 def shown_day(n, clock=False):
@@ -846,10 +903,15 @@ SENTENCE_END = re.compile(r"(?<=[.!?;])\s+|\n+")
 SHORTHAND = re.compile(r"(?i)(?:^|\s)(?:e\.g|i\.e|vs|approx|dr|mr|mrs|ms)\.$")
 
 
+A_PAIR = re.compile(r'They said "[^\n]+" to: "[^\n]+"\s*$')  # what `answer_in_full` makes
+
+
 def statements(text):
     """The separate things a note says, in order. Their numbers are written into other notes, so how a text is
     cut up here may never change.
     """
+    if A_PAIR.match(text or ""):
+        return [text.strip()]  # half of it would say something else
     out = []
     for s in SENTENCE_END.split(text or ""):
         s = s.strip()
@@ -1268,7 +1330,7 @@ def tokens(s):
             starts.add(len(w))
         open_ = t in JOINERS
         w.append(t)
-    return w, starts, asks
+    return w or [x for x in s if x in THUMBS][:1], starts, asks  # a thumb up says as much as a yes
 
 
 def only_the_owner(folder, *files):
@@ -1500,9 +1562,10 @@ RECORD_LINE = re.compile(
 NOT_A_TURN = re.compile(r'"(?:isSidechain|isCompactSummary|isMeta)":true')
 
 
-def read_turns(log):
+def read_turns(log, theirs=False):
     """The app's own record of a chat, in order: what the person typed ("owner"), what the agent said
-    ("agent"), and which question a pressed button answered.
+    ("agent"), and which question a pressed button answered. `theirs`: leave out what Claude Code's record says a
+    program or another chat put in.
     """
     name = os.path.basename(log or "")
     if not log or name.startswith("rollout-") and not codex_chat_folder(log):
@@ -1517,7 +1580,7 @@ def read_turns(log):
             d = json.loads(line)
         except ValueError:
             continue
-        if not isinstance(d, dict):
+        if not isinstance(d, dict) or theirs and not typed_by_a_person(d):
             continue
         t = parse_time(d.get("timestamp") or d.get("created_at"))
         for who, words in turn_in(d, asked):
@@ -1612,9 +1675,9 @@ def find_typed(mem, quote, chat="", log=""):
             if today - rec.get("d", 0) <= 14 and look(rec):
                 return True, max(when.values()), log
 
-    def record(p):
+    def record(p, theirs=False):
         nonlocal shows
-        for who, at, words_ in read_turns(p):
+        for who, at, words_ in read_turns(p, theirs):
             if who == "owner" and typed_words(words_).strip():
                 shows = True
                 if look(dict(fingerprint(typed_words(words_)), t=at or None)):
@@ -1622,22 +1685,12 @@ def find_typed(mem, quote, chat="", log=""):
 
     if not alone and record(log):
         return True, max(when.values()), log
-    # nobody knows which chat left it: Codex keeps a record of its own, even where its hooks were never let in
-    if not chat:
-        for p in sorted(
-            glob.glob(os.path.join(glob.escape(codex_home()), "sessions", "*", "*", "*", "rollout-*.jsonl"))[
-                -60:
-            ],
-            key=changed_at,
-            reverse=True,
-        )[:12]:
-            if (
-                time.time() - changed_at(p) < 36 * 3600
-                and is_inside(codex_chat_folder(p) or os.sep, mem.root)
-                and record(p)
-            ):
-                return True, max(when.values()), p
-        shows = False
+    shows = shows and bool(chat)
+    this_chat_shows = shows
+    for p in chats_no_hook_saw(mem):  # it may be one of those that left it, whichever chat files it now
+        if record(p, True):
+            return True, max(when.values()), p
+    shows = this_chat_shows
     return (
         ("part" if "part" in left.values() else "question")
         if all(left.values())
@@ -1649,34 +1702,720 @@ def find_typed(mem, quote, chat="", log=""):
     )
 
 
+def chats_no_hook_saw(mem, most=12, seconds=5):
+    """The apps' own records of chats in this project where no hook may have run, the last used first: Claude Code's of a
+    chat opened in a folder further in, and Codex's, whose hooks the owner may never have let in. A folder in there with
+    a memory of its own keeps its chats to itself."""
+    stop = time.time() + seconds
+    inner = [glob.escape(name) + "-*" for name in claude_names(mem.root)]
+    found = {p for x in inner for p in glob.glob(os.path.join(glob.escape(claude_home()), "projects", x, "*.jsonl"))}
+    codex = os.path.join(glob.escape(codex_home()), "sessions", "*", "*", "*", "rollout-*.jsonl")
+    found |= set(sorted(glob.glob(codex))[-60:])
+    lately = [(at, p) for at, p in ((changed_at(p), p) for p in found) if time.time() - at < 36 * 3600]
+    for _, p in sorted(lately, reverse=True):
+        folder = codex_chat_folder(p) if app_of_record(p) == "codex" else folder_of_record(p)
+        if not folder or not same_place(find_project(folder) or os.sep, mem.root):
+            continue
+        yield p
+        most -= 1
+        if not most or time.time() > stop:
+            return
+
+
 PICKS_ONE = re.compile(
-    r"(?i)\b(?:first|second|third|fourth|last|other|top|bottom|former|latter|both|neither|option|"
-    r"number|[a-e1-9])\b"
+    r"(?i)(?<!['\u2019])\b(?:first|second|third|fourth|last|other|top|bottom|former|latter|both|neither|option|"
+    r"number|[a-e1-9])\b(?!['\u2019])"
 )
 
 
-def question_answered(log, quote):
-    """What a short reply was a reply to: the question the agent had just asked, from the app's own record.
-    "Yes, do that" says nothing by itself.
-    """
-    key = secret_key()
-    last = ""
-    got = ""
-    w = [tokens(p)[0] for p in quote.split("\n") if tokens(p)[0]]
-    for who, _, t in read_turns(log) if w else ():
-        if who == "agent":
-            last = t
-        elif last and any(was_said_in(fingerprint(typed_words(t)), x, key) for x in w):
-            got = last  # the latest time they said it
-    if len(tokens(quote)[0]) <= 6 and PICKS_ONE.search(quote):
-        return got[-1200:]  # "the second one": the choices count as well
-    s = [x for x in re.split(r"(?<=[.!?])\s+|\n+", got[-1500:]) if x.strip()]
-    q = [i for i, x in enumerate(s) if x.rstrip("*_\"') ").endswith("?")]
-    return (
-        " ".join(s[i] for i in sorted({j for i in q[-3:] for j in (i - 1, i) if j >= 0}))[-700:]
-        if q
-        else " ".join(s[-3:])[-400:]
+# ---------------------------------------------------------------- a short answer, and the question it answered
+
+# "Yes" says nothing by itself. So three things are looked at: what kind of answer it is (`answer_to`), what had
+# been put to them (`put_to_them`), and what a yes to that says about the note (`asks_of`). A mail that says "always
+# pay the same day" is no rule of theirs because they said yes to answering it. Wherever that can't be told, the
+# question is shown with their answer: longer than a rule, and always true.
+A_YES = set(
+    "yes yeah yeh yea yep yup ye yess y yah ya k aye sure ok okay right correct exactly indeed agreed agree "
+    "absolutely definitely certainly totally obviously clearly naturally true perfect great good fine nice "
+    "love lovely brilliant super cool awesome excellent confirm confirmed approve approved accept accepted proceed ofc "
+    "affirmative mine ours si s\u00ed "
+    "oui ja sim".split()
+)
+SAYS_YES = A_YES | set(  # and these in the right company: "my words", "I did", "keep it"
+    "course like works sounds think want my me did said told keep save add remember do go can may should "
+    "spot bang bet always stands holds work make write put please pls plz".split()
+)
+LITTLE_WORDS = SAYS_YES | set(
+    "it it's its is that that's thats this these those they they're theyre them are was were both every "
+    "each one one's ones all the a and as our your own rule rules note notes word words still please pls "
+    "plz thanks thx cheers ta thank you you're youre i i'm im i'd i've we for from now on in down of so "
+    "very much too also to be about ahead stand hold there then well really just let's lets wrote "
+    "everything looks lot valid applies say would must idea memory list how way what meant mean standing "
+    "permanent permanently forever already kindly instruction instructions checking asking confirming "
+    "reminding noticing out today starting r oh ah ha haha lol mate general generally helpful useful".split()
+)
+SAYS_NO = set(
+    "no nope nah not isn't isnt wasn't aren't arent never don't dont didn't didnt doesn't doesnt won't wouldn't wrong "
+    "none neither nothing".split()
+)
+ENDS_IT = set(
+    "drop dropping forget forgetting remove removing delete deleting erase erasing stop stopping scrap "
+    "scrapping retire retiring end ending cancel cancelling lose kill undo ditch bin skip wrong outdated "
+    "expired obsolete stale gone".split()
+)
+NOT_ANY_MORE = re.compile(
+    r"\b(?:any ?more|no longer|out of date|used to|(?:was|were) (?:once|then)|back then|at the time|in the past|"
+    r"in those days|get rid|"
+    r"(?:take|taken|leave|cut|throw|cross|strike) (?:[^ ]+ ){0,3}(?:out|off|away))\b"
+)
+AROUND_AN_END = set(
+    "but out off away rid get take leave cut throw any more anymore longer used once then over back time past "
+    "days".split()
+)
+NO_ANSWER = re.compile(
+    r"(?i)\b(?:maybe|perhaps|possibly|probably|might|could be|not sure|unsure|i (?:guess|suppose)|dunno|"
+    r"(?:do ?n'?t|not) know|no idea|up to you|your (?:call|own|rules?|notes?|words?)|"
+    r"you (?:decide|choose|pick|did|said|wrote)|whatever|(?:ask me )?later|not (?:right )?(?:now|yet|today)|"
+    r"yes and no|(?:^|(?<=[,.] ))(?:please )?wait|h[ao](?:ng|ld) on|"
+    r"if you (?:say|think|like|want)(?: so)?|hm+|yours)\b"
+)
+ALL_OF_THEM = r"\ball (?:of )?(?:the(?:se|m)? )?(?:\d|two|three|four|five|six|seven|eight)\b"
+SAME_AS = [
+    (re.compile(x), y)
+    for x, y in (
+        (r"\bnothing (?:to (?:add|change|correct|fix)|wrong|missing)\b", "fine"),
+        (r"\b(none|no|nothing|not) (?:at all|whatsoever|that i can (?:see|think of))\b", r"\1"),
+        (r"\bno (?:problems?|worries|objections?|doubt)\b|\bwhy not\b|\bthumbs up\b|\bby all means\b", "yes"),
+        (r"\bsure thing\b|\bm+ ?hm+\b|\buh huh\b|\bmakes? (?:good |perfect |total )?sense\b", "yes"),
+        (r"^(?:yes )?100(?: percent)?(?: yes)?$|\bsounds (?:sensible|reasonable|like a plan)\b", "yes"),
+        (r"\b(?:as|like) (?:i|we)(?: already| just)? (?:said|told you|mentioned)\b", ""),
+        (r"\b(said|told you)((?: so| that| this| it)?) (?:before|already|earlier)\b", r"\1\2"),
+        (r"\b(?:by|with) (?:me|us)\b|\brecommended$", ""),
+        (ALL_OF_THEM, "all"),
+        (r"\b(\d+|two|three|four|five|six) (?:out )?of \1\b", "all"),
+        (r"\b(?:every|each) (?:single )?time\b", "always"),
+        (r"\bno (?:way|chance|thanks?|thank you|need(?: to)?)\b", "no"),
     )
+]
+IT_IS = re.compile(
+    r"\b(?:it|that|this|he|she|they|those|these|all|both|we)(?: still| all| both| really)? "
+    r"(?:is|are|was|were|do|does|did|has|have|can|will|would|should)$|"
+    r"^(?:both|all|every one|everything)\b|\bthat'?s them$"
+)
+NOT_ALL_OF_IT = re.compile(r"\b(?:one of(?! mine)|for now|just (?:this|that|the|one))\b")
+THUMBS = {
+    "\U0001f44d": "yes",
+    "\U0001f44c": "yes",
+    "\u2705": "yes",
+    "\U0001f4af": "yes",
+    "\U0001f44e": "no",
+    "\u274c": "no",
+}
+A_QUESTION = re.compile(
+    r"^(?:(?:can|did|do|would|should|may) (?:you|i|we|they)|(?:is|are|was|were|did) (?:it|that|this|they|those|these)|"
+    r"what|how|which|who)\b"
+)
+
+
+THEN_SOMETHING_ELSE = re.compile(
+    r"(?i)^(.{1,80}?)(?:[.!;:\n\u2013\u2014-]+\s+|,?\s+)(?=(?:(?:and|ok|okay|so) )?(?:now|next|then|also|can you|"
+    r"could you|would you|please|let'?s|what'?s next|what about|how about|one more|by the way|btw|meanwhile)\b)(.+)$",
+    re.S,
+)
+HOLDS_BACK = re.compile(
+    r"(?i)\b(?:but|only|except\w*|unless|until|till|if|when|not|no|never|instead|apart|other|without|it|that|this|"
+    r"they|those|these)\b|n't\b|\d"
+)
+
+
+YOU_DID = re.compile(
+    r"^((?:[^ ]+ ){0,2})you (?:sure |certainly |indeed )?(?:did|do|are|have|can|may|should|will|were)$"
+)
+DID_I = re.compile(r" (?:did|do|am|are|have|can|may|should|shall|could|will|was) (?:i|we) ")
+
+
+def answer_to(quote, near="", question="", asked=""):
+    """What these words answer by themselves: "yes", "no", "end" when it's over or has to go, "none" when they don't
+    know or not yet, and "" when there is more in them than that. "Yes. Now let's look at the flyer" is a yes, when
+    `near`, the note and the question, isn't about any flyer. "Yes, three is good" is one when they were `asked` about
+    three. And "you did" is one after "did I get that right?".
+    """
+    m = THEN_SOMETHING_ELSE.match(quote.strip())
+    if (
+        m
+        and near
+        and (A_YES | SAYS_NO | ENDS_IT) & set(tokens(m.group(1))[0])
+        and not HOLDS_BACK.search(m.group(2))
+        and not set(terms(m.group(2))) - GENERIC_TERMS & set(terms(near))
+    ):
+        quote = m.group(1)
+    s = " ".join(THUMBS.get(x, x) for x in tokens(quote)[0])
+    for x, y in SAME_AS:
+        s = x.sub(y, s)
+    s = " ".join(s.split())
+    row = in_a_row(question)
+    if YOU_DID.match(s) and DID_I.search(row):
+        s = YOU_DID.match(s).group(1) + "yes"
+    job = A_JOB.match(" " + OPENS_WITH.sub("", row)) if question else None
+    if job and re.search(r"\b(?:%s)\b" % "|".join(A_YES), s):  # "yes, order them" to "Shall I order them?"
+        s = re.sub(r"\b%s(?: with)?\b" % re.escape(job.group(1)), "do", s)
+    w = set(s.split())
+    if NO_ANSWER.search(s) and not set(terms(NO_ANSWER.sub(" ", s))) - GENERIC_TERMS:
+        return "none"
+    if (ENDS_IT & w or NOT_ANY_MORE.search(s)) and not w - LITTLE_WORDS - SAYS_NO - ENDS_IT - AROUND_AN_END:
+        return "end"
+    if SAYS_NO & w:
+        return "" if w - LITTLE_WORDS - SAYS_NO - {"leave", "alone"} else "no"
+    rest = w - LITTLE_WORDS - (set(tokens(asked)[0]) if A_YES & w else set())
+    says = (SAYS_YES & w or IT_IS.search(s)) and not rest
+    return "yes" if says and not NOT_ALL_OF_IT.search(s) and not A_QUESTION.match(s) else ""
+
+
+WHICH = {
+    w: i for i, w in enumerate("first second third fourth fifth sixth seventh eighth ninth tenth".split())
+}
+WHICH.update((str(i + 1), i) for i in range(10))
+BUT_NOT = re.compile(
+    r"\b(?:(?:but|and) not|except(?: for)?|apart from|other than|but|not|no|isn't|aren't|wasn't|weren't|without|"
+    r"drop|skip|leave)\b"
+)
+OF_A_LIST = set("only just other others rest else number and or two three four".split())
+
+
+def picked(quote, many):
+    """Which of so many things these words pick: "1 and 3", "the first two", "all but the last". None when they pick
+    nothing."""
+    s = re.sub(ALL_OF_THEM, "all", re.sub(r"\s+", " ", tidy(quote).replace("\u2019", "'").lower()))
+
+    def some(m):
+        k = min(int(m.group(2)) if m.group(2).isdigit() else NUMBER_WORDS[m.group(2)], many)
+        return " ".join(
+            "#%d" % i for i in (range(k) if m.group(1) in ("first", "top") else range(many - k, many))
+        )
+
+    s = re.sub(r"\b(first|last|top|bottom) (\d|two|three|four|five|six|seven|eight)\b", some, s)
+    s = re.sub(r"\b(?:last|bottom)\b", "#%d" % (many - 1), re.sub(r"\btop\b", "#0", s))
+    s = re.sub(
+        r"(?<![#\d.,:])\b(?:number |nr\.? )?(%s)\b(?!(?:[.,:]?\d| ?%%))" % "|".join(WHICH),
+        lambda m: "#%d" % WHICH[m.group(1)],
+        s,
+    )
+    rest = set(re.findall(r"[^\W_]+(?:'[^\W_]+)*", BUT_NOT.sub(" ", re.sub(r"#\d+", " ", s))))
+    if "#" not in s or rest - LITTLE_WORDS - OF_A_LIST:
+        return None
+    yes, no = set(), set()
+    for part in re.split(r"[,;.\n]+", s):
+        at = [m.start() for m in BUT_NOT.finditer(part)]
+        if len(at) > 1:
+            return None  # "not the first but the second"
+        for m in re.finditer(r"#(\d+)", part):
+            against = at and (
+                m.start() > at[0] or "#" not in part[at[0] :]
+            )  # "not the third", "the third isn't"
+            (no if against else yes).add(int(m.group(1)))
+    got = (yes or set(range(many))) - no
+    return got if max(yes | no) < many else None
+
+
+def one_of_two(quote, question):
+    """Of "Dr Vale or Nora Vale?", what only "the former" has, and what only the other one has."""
+    two = ONE_OR_THE_OTHER.search(re.sub(r"[\"\u201c\u201d*]", "", question))
+    first, last = (
+        re.search(r"(?i)\b(?:%s)\b" % x, quote) for x in ("first|former|1st", "second|latter|last|2nd")
+    )
+    if not two or bool(first) == bool(last) or set(tokens(quote)[0]) & SAYS_NO:
+        return set(), set()
+    one, other = (content(x) for x in (two.groups() if first else two.groups()[::-1]))
+    return one - other, other - one
+
+
+IN_QUOTES = re.compile(r"[\"\u201c][^\"\u201c\u201d]{1,1500}[\"\u201d]")
+AN_ITEM = r"\s*(?:[-*\u2022\u2013>]|\d+[.)])\s"
+THREE_WORDS = r"[^\s%s]+\s+[^\s%s]+\s+[^\s%s]+[^%s]*"
+HELD_UP = re.compile(  # shown to them as the thing itself: in quotation marks, in bold, or after a colon
+    r"[\"\u201c]\s*%s[\"\u201d]|\*\*\s*%s\*\*|`\s*%s`|:\**\s+\S+\s+\S+\s+\S"
+    % (THREE_WORDS % (('"\u201c\u201d',) * 4), THREE_WORDS % ((r"*",) * 4), THREE_WORDS % (("`",) * 4))
+)
+WANTS_AN_ANSWER = re.compile(
+    r"(?i)\b(?:let me know|tell me|(?:just|please) (?:say|confirm)|say (?:yes|so)|your (?:ok|okay|yes|say-so)|"
+    r"yes or no|correct me)\b"
+)
+LEADS_BACK = re.compile(  # it talks about what stands before it
+    r"(?i)\b(?:it|its|they|them|their|this|that|these|those|both|note|notes|memory|you|your)\b"
+)
+
+
+ASKS_FIRST = "shall should can could may do did is are was were want would".split()
+A_SENTENCE_ENDS = re.compile(r"(?<=[.!?])(?<!^\d[.])(?<!^\d\d[.])\s+|(?<=[.!?][\"\u201d*)])\s+(?=[^a-z])|\n+")
+
+
+def sentences_in(said):
+    """Its paragraphs, each cut into sentences. A full stop inside quotation marks ends nothing, and each line of a
+    list is a paragraph of its own."""
+    said = IN_QUOTES.sub(lambda m: re.sub(r"(?<=[.!?])\s", "\ue000", m.group(0)), said)
+    blocks = [x.strip() for x in re.split(r"\n\s*\n|\n(?=%s|\s*\|)" % AN_ITEM, said) if x.strip()]
+    cut = lambda x: [x] if x[0] == "|" else A_SENTENCE_ENDS.split(x)  # the row of a table is one thing
+    return [[y.replace("\ue000", " ") for y in in_one(cut(x)) if y.strip()] for x in blocks]
+
+
+ASKS_THIS = re.compile(
+    r"(?i)\W*(?:so |and |then |ok(?:ay)? )*(?:%s|does|has|have|ok(?:ay)? if)\b[^?]*:\s" % "|".join(ASKS_FIRST)
+)
+
+
+def in_one(x):
+    """ "Shall I save this: invoices go out on the 1st. Never by post?" is one question."""
+    for i, y in enumerate(x):
+        end = next((k for k in range(i + 1, len(x)) if x[k].rstrip("*_\"') \u201d").endswith("?")), 0)
+        if end and "?" not in y and ASKS_THIS.match(y):
+            return x[:i] + [" ".join(x[i : end + 1])] + x[end + 1 :]
+    return x
+
+
+def is_asking(x):
+    return x.rstrip("*_\"') \u201d").endswith("?") or bool(WANTS_AN_ANSWER.search(x))
+
+
+def is_line(x):
+    """A line of a list, a table or a passage they are shown."""
+    return bool(re.match(AN_ITEM + r"|\s*\|", x)) and len(tokens(x)[0]) > 2
+
+
+def listed(said):
+    lines = [x for x in said.split("\n") if is_line(x)]
+    rows = [x for x in said.split("\n") if x.lstrip()[:1] == "|"]
+    return rows[2:] if len(rows) > 2 and not set(rows[1]) - set("|-: ") else lines
+
+
+def put_to_them(pieces):
+    """What an answer is about: each question at the end of what the agent said, the last one first, with the thing it
+    is about. "Is that yours?" and "Shall I remember this?" are about what was shown to them before it, or right
+    after."""
+    flat = [(p, b, x) for p, piece in enumerate(pieces) for b, y in enumerate(sentences_in(piece)) for x in y]
+    asks = [q for q, (_, _, x) in enumerate(flat) if is_asking(x)]
+    out = []
+    for q in [q for q in asks if flat[q][0] == flat[asks[-1]][0]][:-4:-1]:
+        near = [q]
+        before = what_stands_before(flat, q)
+        if asks_of(flat[q][2]) in ("do", "own", "other"):
+            near = [q - 1, q] if q and flat[q - 1][0] == flat[q][0] and not is_line(flat[q - 1][2]) else [q]
+        elif not about_itself(flat[q][2], " ".join(flat[i][2] for i in before)):
+            after = what_follows(flat, q)
+            forward = re.search(r"(?i)\b(?:this|these|following|below|here)\b", flat[q][2])
+            near = [q] + after if after and (forward or not before) else (before or [q - 1] * bool(q)) + [q]
+        x = [flat[i] for i in near]
+        gap = lambda a, b: " " if a[:2] == b[:2] else "\n" if is_line(a[2]) and is_line(b[2]) else "\n\n"
+        out.append("".join(y[2] + gap(y, z) for y, z in zip(x, x[1:])) + x[-1][2])
+    return [x[-3000:] for x in out]
+
+
+def about_itself(question, before):
+    """ "Shall I remember that bread is never sold after six?" says by itself what it is about. "Is that still how you
+    want the bread orders done?" is about the bread orders before it."""
+    if (
+        IN_QUOTES.search(question)
+        and HELD_UP.search(question)
+        or re.search(r"[^\W_]\W*\*\*[^*]+\*\*", question)
+    ):
+        return True
+    own = {stem(x) for x in tokens(question)[0] if x not in ASKING_WORDS and terms(x)}
+    return len(own) >= 3 and len(own & set(terms(before))) * 2 < len(own)
+
+
+def what_follows(flat, q):
+    """ "Shall I remember this?", and there it is: a list, or something in quotation marks or in bold with nothing else
+    in its sentence."""
+    then = [i for i in range(q + 1, len(flat)) if flat[i][0] == flat[q][0]]
+    lines = []
+    for i in then:
+        if not is_line(flat[i][2]):
+            break
+        lines.append(i)
+    if lines or not then:
+        return lines
+    shown = [i for i in then if flat[i][:2] == flat[then[0]][:2]]
+    if all(
+        re.fullmatch(r"[\"\u201c`*][^\"\u201c\u201d`*]+[\"\u201d`*]+[.]?|\*\*.+\*\*", flat[i][2])
+        for i in shown
+    ):
+        return shown
+    return shown if not q and not any(LEADS_BACK.search(flat[i][2]) for i in shown) else []
+
+
+def what_stands_before(flat, q):
+    """Back over what only talks about it ("I can't see any more where that came from"), to the thing itself: a whole
+    list, what is held up in quotation marks, or a plain paragraph."""
+    for i in range(q - 1, max(-1, q - 12), -1):
+        x = flat[i][2]
+        if is_line(x):
+            a = i
+            while a and is_line(flat[a - 1][2]):
+                a -= 1
+            return list(range(a, q))
+        held = bool(HELD_UP.search(x))
+        about_me = re.match(r"(?i)\W*(?:i|i'\w+|there's|so|sorry|thanks|ok(?:ay)?|done)\b", x)
+        if not held and (LEADS_BACK.search(x) or about_me and len(set(terms(x)) - GENERIC_TERMS) < 3):
+            continue
+        in_marks = lambda i: bool(HELD_UP.search(re.sub(r":\s", " ", flat[i][2])))
+        a = i
+        while a and flat[a - 1][:2] == flat[i][:2] and in_marks(a - 1) == in_marks(i):
+            a -= 1
+        return list(range(a, q))
+    return []
+
+
+ASKING_WORDS = set(
+    "shall should can could may might must will would do does did done is are was were be been am have has "
+    "had i i'd i'll i've i'm me my we us our you you'd you've you're your own yours it it's its that that's "
+    "this these those they them they're one ones both all any each every some other others the a an and or "
+    "so then now next time here there again too also just please ok okay right correct true fine good great "
+    "sure happy yes no not isn't aren't wasn't weren't doesn't don't didn't haven't still hold holds stand "
+    "stands standing apply applies valid case sense make makes made sound sounds look looks want wanted "
+    "like help if as in on at of to for from with by into before down up what which who whose how when "
+    "whether keep kept keeping save saved saving remember remembered remembering note noted notes store "
+    "stored add added write written put treat use go ahead rule rules word words wording memory list lists "
+    "him her he she his them way say said saying tell told know known mean meant come came confirm agree "
+    "agreed suit suits stick sticks follow always never ever onwards future leave set mind let quick check "
+    "question thing things "
+    "something anything about record version lasting permanent two three four five me everything really "
+    "actually else more got get getting understood understand heard hear captured capture read correctly "
+    "properly".split()
+)
+KEEPING = r"(?:keep(?:ing)?|kept|sav(?:e|ed|ing)|not(?:e|ed|ing)|stor(?:e|ed|ing))"
+AS_A_RULE = r"(?:remember(?:ed|ing)?(?! to )|memory|rules?|standing|for good)"
+WHOSE = (  # whose it is, or whether it's kept
+    r"(?:yours|your (?:own|words?|notes?|ideas?|wording)|from you|you (?:tell|told) me|"
+    r"you (?:said|say)(?= (?:that|this|these|those|it|so|them|\u2026| )*$)|did you(?= $)|"
+    r"was (?:that|this|it) you(?= $))"
+)
+THE_NOTE = re.compile(r" (?:%s|%s) " % (AS_A_RULE, WHOSE))
+A_RULE = re.compile(r" %s " % AS_A_RULE)
+ALWAYS_SO = re.compile(
+    r" (?:always|from now on|from today on|onwards|every time|each time|in future|going forward|for good|in general|"
+    r"as a rule|by default|permanently) "
+)
+AS_USUAL = re.compile(  # "Should I make that the fixed limit?"
+    r" (?:make|call|take|treat|use|see|count) (?:that|this|it|these|those) (?:as )?(?:a|an|the|our|your) (?:new )?"
+    r"(?:fixed|standard|default|usual|normal|general|standing|permanent|policy|norm|pattern) "
+)
+HOW_THEY_WANT_IT = re.compile(
+    r" (?:how|what|the way) you(?: would|'d|'ve| have)? "
+    r"(?:want|wanted|like|do|did|see|prefer|mean|meant|need|had in mind) "
+)
+THEY_SEE_IT_SO = re.compile(  # and then it is theirs too, whoever said it
+    r" (?:do you agree|you agree|(?:see|sees|feel) (?:it |that |this )?the same(?: way)?|same for you|"
+    r"share (?:that|this|her|his|their|the) view|go along with) "
+)
+ANYTHING_AGAINST_IT = re.compile(  # a "no" to these says that it holds
+    r" (?:(?:is there |do you have |have you got |would there be )?(?:any|anything|something) "
+    r"(?:objections?|wrong|missing|against|to (?:add|change|correct|fix)|"
+    r"(?:you'd|you would|you want to|you'd like to|i should|we should|i need to) (?:change|add|correct|fix))"
+    r"|(?:do you have |have you )?(?:an |your )?objections?|(?:do|would) you (?:object|mind|change)(?: anything)?|"
+    r"(?:would|does|will|do) (?:it|that|this|they) (?:bother|annoy|disturb|upset) you|"
+    r"correct me if i'm (?:wrong|mistaken)|"
+    r"(?:or )?am i (?:wrong|mistaken)|"
+    r"(?:did|have) i (?:miss|missed|forget|forgotten|forgot|get|got|left|leave) (?:out )?"
+    r"(?:anything|something)(?: wrong| out)?) "
+)
+KEEPS_THIS = re.compile(r" %s " % KEEPING)
+SOMEWHERE = re.compile(
+    r" (?:as|to|in|into|on|onto|under) (?:(?:a|an|the|your|our|my|his|her|their) )*([^ ]+)"
+)  # "as a PDF"
+A_FILE = re.compile(  # "Shall I save it as a PDF?"
+    r" (?:as|in|into|to|on|onto) (?:(?:a|an|the|your|our|my|this|that|its) )*(?:[^ ]+ )?"
+    r"(?:pdf|word|excel|csv|file|files|doc|document|documents|draft|drafts|template|folder|drive|desktop|dropbox|"
+    r"picture|image|photo|copy|backup|spreadsheet|sheet|slide|slides|page|website|site|post|flyer|leaflet|"
+    r"attachment|calendar) "
+)
+TRUE_OR_NOT = re.compile(r" (?:right|correct|true|still|holds?|stands?|appl(?:y|ies)|valid|agreed?) ")
+A_JOB = re.compile(  # "Shall I print it?"
+    r" (?:shall|should|can|could|may|might|must|do you want|would you like|want|do you need|need|"
+    r"is it ok(?:ay)?(?: with you)? if|(?:is it |are you |you )?(?:ok|okay|fine|happy|good)(?: with you| with it)? if|"
+    r"would it help if|"
+    r"(?:do|would) you mind if)(?: me to| for me to| i| we| us to)+ "
+    r"(?:(?:also|just|always|now|then|please|still|quickly|already|never|go ahead and|try to) )*([^ ]+)"
+)
+AND_KEEPS_IT = re.compile(  # "Shall I answer it, and keep that as your rule?"
+    r" (?:and|or|also|plus|then) (?:(?:also|just|always|to|should i|shall i) )*"
+    r"(?:(?:(?:%s|%s) (?:that )?)?\u2026|remember |"
+    r"(?:%s|add|put|treat|take|make|use) (?:that|it|this|them|those|these|both) (?:[^ ]+ ){0,4}(?:%s|notes?) )"
+    % (KEEPING, AS_A_RULE, KEEPING, AS_A_RULE)
+)
+KEEPS_A_NOTE = set(
+    "remember keep save note store add write put make treat use do go stick follow record log set have hold "
+    "take leave count mark file check ask confirm assume say understand get be see know trust work act "
+    "apply kept saved noted \u2026".split()
+)
+CHANGES_IT = re.compile(
+    r" (?:(?:can|may|should|could|shall|must) (?:[^ ]+ ){1,4}go(?= (?:now |then |too )?$)|can go(?= (?:now )?$)|"
+    r"chang(?:e|ed|es|ing)|replaced?|swap|updated?|reword|rewrite|shorten|no longer|any ?more|out of date|get rid|"
+    r"(?:take|taken|cross|strike|knock) (?:[^ ]+ ){0,6}(?:out|off)|leave (?:[^ ]+ ){0,6}out|%s) "
+    % "|".join(sorted(ENDS_IT))
+)
+KEEPS_IT = re.compile(
+    r" (?:keep|keeping|save|saving|remember|remembering|instead|yours|your (?:own )?rule|right|true|correct|"
+    r"still (?:holds?|stands?|appl(?:y|ies)|true|valid)|(?:with|to|into|by) (?:[^ ]+ ){0,3}\u2026) "
+)
+A_SAYING = (
+    r"(?:rules?|notes?|ideas?|words?|wording|lines?|wish(?:es)?|decisions?|call|views?|opinion|way|choice|things?|"
+    r"mails?|emails?|messages?|letters?|sentences?|remarks?|doing|suggestions?|requests?|terms|\u2026)"
+)
+SOMEBODYS = re.compile(
+    r" (?:(?!(?:that|it|what|who|here|there|let|one|he|she|how|where|today|owner|other)'s )[^\W\d_]+'s|her|his|their) "
+    r"(?:own )?(?:%s |$)|"
+    r" (?:isn't|aren't|wasn't|weren't|didn't|don't|not|never) (?:[^ ]+ )*(?:you|yours|your) " % A_SAYING
+)
+OF_THE_AGENT = re.compile(
+    r" (?:mine|my (?:own|notes?|words?|ideas?|rules?|wording)|(?:an|the|another) agent's) "
+)
+TURNED_QUESTION = re.compile(
+    r" (?:so |and |but |then |ok )*(?:isn't|aren't|wasn't|weren't|didn't|don't|doesn't) "
+)
+OPENS_WITH = re.compile(
+    r"^ (?:(?:so|and|then|now|ok|okay|well|also|but|meanwhile|or|one more thing|last one) )*"
+)
+
+
+def asks_of(question, before="", text=""):
+    """What a yes to this question says of a note: "note" when it holds or is theirs, "own" when what the question
+    itself says holds, "over" when it doesn't any more, "else" when it is somebody else's, "do" when they were asked
+    about a job, and "other" when none of that is clear. "The mill's mail says 'always pay the same day'. Shall I
+    answer it?" makes no rule of theirs.
+    """
+    whole = in_a_row(question)
+    row = ANYTHING_AGAINST_IT.sub(" ", whole)
+    held = [in_a_row(x) for x in IN_QUOTES.findall(question)]
+    its = [in_a_row(x) for x in statements(text)]
+    if its and not any(x in row for x in its):
+        its = [x for x in held if len(x.split()) > 2]
+    for x in its:
+        row = row.replace(x, " \u2026 ")
+    row = " %s " % " ".join(row.split())
+    inside = "\u2026" in row
+    if CHANGES_IT.search(row) and not KEEPS_IT.search(row):
+        return "over"
+    if THEY_SEE_IT_SO.search(row):
+        return "note"
+    if SOMEBODYS.search(row) and not TURNED_QUESTION.match(row):
+        return "other" if re.search(r" or (?:[^ ]+ )*(?:you|yours) ", row) else "else"
+    if (
+        OF_THE_AGENT.search(row)
+        and not re.search(r" (?:you|your|yours|you're) ", row)
+        and not KEEPS_IT.search(row)
+    ):
+        return "else"
+    own = [x for x in row.split() if x not in ASKING_WORDS and x != "\u2026"]
+    quoted = any(y in x for x in held for y in its)
+    job = A_JOB.match(" " + OPENS_WITH.sub("", row)) or A_JOB.match(" " + OPENS_WITH.sub("", whole))
+    if job and (job.group(1) not in KEEPS_A_NOTE or A_FILE.search(row)) and not AND_KEEPS_IT.search(row):
+        return "own" if ALWAYS_SO.search(row) else "do"
+    elsewhere = any(x not in ASKING_WORDS for x in SOMEWHERE.findall(row))
+    keeps = THE_NOTE.search(row) or KEEPS_THIS.search(row) and not elsewhere
+    if (
+        A_RULE.search(row)
+        or AS_USUAL.search(row)
+        or HOW_THEY_WANT_IT.search(row)
+        and len(own) < 3
+        or keeps
+        and (inside or len(own) < 3)
+        or not quoted
+        and (inside or ALWAYS_SO.search(row))
+    ):
+        return "note"
+    if own:
+        return "other"
+    if TRUE_OR_NOT.search(row) or not before:
+        return "note"
+    # "Shall I do that?" and "OK?": it depends on what the agent said it would do
+    held = IN_QUOTES.sub(" ", re.sub(r"\*\*[^*]+\*\*|(?m:^\s*>.*$)|:\s[^.!?\n]*", " ", before))
+    plain = bool(text) and word_for_word(text, held)
+    held = in_a_row(held)
+    keeps = any(x.search(held) for x in (THE_NOTE, KEEPS_THIS, ALWAYS_SO, AS_USUAL))
+    return "note" if plain or keeps or not HELD_UP.search(before) else "do" if job else "other"
+
+
+def asked_about(asked, text):
+    """Which of the questions in there is the one about this note, and what a yes to it says of the note."""
+    parts = [y for x in sentences_in(asked) for y in x]
+    asks = [y for y in parts if is_asking(y)]
+    asks = [y for y in asks if word_for_word(text, y)] or asks
+    if not asks:
+        return "", asks_of("OK?", asked, text)  # "I'll keep that as your rule", and they said yes
+    return asks[-1], asks_of(asks[-1], "\n".join(y for y in parts if y != asks[-1]), text)
+
+
+IS_THAT_SO = re.compile(  # "..., is that right?", "..., isn't it?"
+    r"(?i)[\s,;:.\u2013\u2014-]*\b(?:"
+    r"(?:is|was|are|does|do) (?:that|this|it|those|these|they)(?: still| all)* "
+    r"(?:right|correct|ok(?:ay)?|true|fine|so|yours?|hold|stand|apply)|"
+    r"right|correct|ok(?:ay)?|yes(?: or no)?|agreed?|then|still|"
+    r"(?:is|are|do|does|did|was|were|wo|would|should|ca)n'?t (?:it|that|you|they|we|i))\W*$"
+)
+THE_ASKING = [
+    re.compile(x)
+    for x in (
+        r"(?i)^\W*(?:(?:so|and|but|then|now|ok(?:ay)?|also|well|or|quick (?:check|question|one)|"
+        r"one more(?: thing)?|just to (?:be sure|check|confirm)|last one)\b\W*)+",
+        r"(?i)^\W*(?:would it (?:help|bother you) if|(?:do|would) you (?:mind|object) if|"
+        r"(?:any|do you have any|is there any) objections? (?:if|to)|(?:please )?correct me if i'?m wrong|"
+        r"(?:is it |are you |you )?(?:ok(?:ay)?|fine|happy|good|right|true|correct)"
+        r"(?: with you| with it)?(?: if| that)|"
+        r"(?:do|did|would) you (?:want|like|say|tell me|mean)(?: that| me to| us to| it if)?|"
+        r"am i right(?: in thinking)?(?: that)?|"
+        r"(?:shall|should|can|could|may|might|must|want|need)(?: me to| us to| i| we)?)\b\s*",
+        r"(?i)^\W*(?:also |always |just |now |please |go ahead and )*"
+        r"(?:remember|note|save|keep|store|record|log|write|put|make|take|treat|add|hold on to|"
+        r"stick (?:to|with)|follow|go (?:with|by))\b"
+        r"(?: (?:it|this|that|these|those|them))?"
+        r"(?: down| in mind| in (?:my |the |your )?(?:memory|notes?)| on (?:record|file)| "
+        r"(?:as|for|to) (?:a |an |your |my |the |our )?(?:own )?(?:standing |house |lasting )?"
+        r"(?:rules?|notes?|good|memory))*"
+        r"(?: that\b| as\b)?[\s:,\u2013\u2014-]*",
+        r"(?i)^\W*(?:(?:is|are|was|were|do|does|did|has|have|will|would)(?:n'?t)?)\b\s*",
+    )
+]
+LEADS_IN = re.compile(  # "If I've understood you right, ...", "From what you said: ..."
+    r"(?i)^\W*(?:(?:so|ok(?:ay)?|right|well|and|but)\W+)*"
+    r"(?:(?:if|as|what) i(?:'ve| have)? "
+    r"(?:understood|understand|read|got|get|heard|hear|remember|recall|see|saw|take|took|gather|gathered)|"
+    r"(?:from|(?:going|judging) by) what (?:i|you))\b[^,:.?!\n]{0,60}[,:]\s*"
+)
+UNLESS_TOLD = re.compile(  # "..., unless you stop me", "..., if that's all right with you"
+    r"(?i)[\s,;(\u2013\u2014-]*\b(?:unless (?:you|i) (?:stop|say|tell|hear|object|want|mind|prefer|'d|would)|"
+    r"if (?:that|this|it)(?:'s| is) (?:all right|alright|ok(?:ay)?|fine|good))\b[^.!?\n]*"
+)
+HANGS_ON = (  # "..., never by post", "..., but not with new customers"
+    r"(?:(?:and|or|but|then|never|not|no|always|only|just|even|also|ever) )*"
+    r"(?:on|in|at|for|from|to|with|without|until|till|unless|except|when|if|before|after|by|during|per|via|within|"
+    r"over|under|while|where)\b"
+)
+ITS_OWN = re.compile(  # "no mails after 8, and always first names" are two things
+    r"(?i),\s+(?!%s)(?:and |but |or |also )*(?=(?:always|never|no|not|don'?t|do not|only)\b)|"
+    r",?\s+(?:and|or|also|plus)\s+(?=(?:%s)\s)" % (HANGS_ON, "|".join(ASKS_FIRST))
+)
+
+
+def without_the_asking(asked):
+    """ "Shall I remember that bread is never sold after six?" is "Bread is never sold after six". And apart from it
+    the sentences that only talk about it, such as "I've no note on that".
+    """
+    out, around = [], []
+    for x in (UNLESS_TOLD.sub("", LEADS_IN.sub("", y)) for z in sentences_in(asked) for y in z):
+        if is_asking(x):
+            for y in ITS_OWN.split(x):
+                y = IS_THAT_SO.sub("", y.strip().rstrip("?").strip())
+                for asking in THE_ASKING:
+                    y = asking.sub("", y, count=1)
+                out.append(y)
+        else:
+            (out if is_line(x) or HELD_UP.search(x) or not LEADS_BACK.search(x) else around).append(
+                ITS_OWN.sub(". ", x)
+            )
+    one = lambda xs: "\n".join(x if x[-1:] in ".!?" else x + "." for x in xs if x.strip())
+    return one(out), one(around)
+
+
+def in_a_row(s):
+    return " %s " % " ".join(tokens(s)[0])
+
+
+def word_for_word(text, said):
+    """Everything this note says stands in there, in its very words, and each as a thing of its own."""
+    return bool(tokens(text)[0]) and all(stands_there(x, said) for x in statements(text))
+
+
+A_MARK = re.compile(
+    r"([\"\u201c\u201d*`]+|[.!?;]+(?=[\s\"\u201d*)]|$)|[,:](?=\s|$)|[()\n\u2013\u2014]|\s-\s)"
+)
+TAKES_BACK = re.compile(r" (?:only|but|except|unless|not|never|just) ")
+
+
+def stands_there(statement, said):
+    """With no "don't" in front of it, and nothing after it that makes less of it: "bread is never sold after six" isn't
+    what "bread is never sold after six on Fridays" says."""
+    if in_a_row(statement) not in in_a_row(said):
+        return False
+    row = []
+    for i, x in enumerate(A_MARK.split(said)):
+        mark = '"' if x[:1] in '"\u201c\u201d*`' else "." if x[:1] in ".!?;\n" else ","
+        row += [mark] if i % 2 else tokens(x)[0]
+    row = " %s " % " ".join(row)
+    for m in re.finditer(r"(?<= )%s(?= )" % r"(?: [\",.])* ".join(map(re.escape, tokens(statement)[0])), row):
+        before = " %s " % re.split(r"[\",.]", row[: m.start()])[-1].strip()
+        turned = TURNED_QUESTION.match(before)  # "Isn't it so that ...?" is no no
+        if A_NO_BEFORE.search(before[turned.end() - 1 :] if turned else before):
+            continue
+        after = row[m.end() :].strip().split(".")[0]
+        if after[:1] in ("", '"') or not content(after) and not TAKES_BACK.search(" %s " % after):
+            return True
+    return False
+
+
+def only_answers(quote):
+    """ "Yes", "no, last" and "tuesday" tell nobody anything without the question."""
+    return len(set(terms(quote)) - GENERIC_TERMS) <= 3
+
+
+def answer_in_full(quote, asked):
+    """What they said, and to what. That is true whatever the agent made of it."""
+    beside, asked = apart(re.sub(r"\s+", " ", asked).strip().replace('"', "'"))
+    asked = asked if len(asked) <= 400 else "\u2026 " + asked[-400:].split(" ", 1)[-1]
+    beside = beside if len(beside) <= 250 else beside[:250].rsplit(" ", 1)[0] + " \u2026"
+    asked = beside + LEFT_OUT + asked if beside else asked
+    return 'They said "%s" to: "%s"' % (re.sub(r"\s+", " ", quote).strip(" .!"), asked)
+
+
+LEFT_OUT = " [\u2026] "
+
+
+def apart(asked):
+    """What stood beside the question, and the question. Their answer says nothing about what only stood beside it: that
+    is there to be read."""
+    beside, _, asked = asked.rpartition(LEFT_OUT)
+    return beside, asked
+
+
+def with_what_stood_beside(pieces, asked, text):
+    """ "Can I drop that one?" tells nobody anything. With it goes the sentence before it that is most like the note."""
+    mine, had = content(text), content(asked)
+    flat = [y for x in pieces[-4:] for z in sentences_in(x) for y in z]
+    end = max((i for i, y in enumerate(flat) if in_a_row(y) in in_a_row(asked)), default=len(flat))
+    rest = [y for y in flat[:end] if in_a_row(y) not in in_a_row(asked)]
+    like = lambda y: len(content(y) & mine - had)
+    best = max(rest, key=like, default="")
+    return best.strip() + LEFT_OUT + asked if best and like(best) >= min(2, len(mine)) else asked
+
+
+def question_answered(log, quote, text=""):
+    """What a short reply was a reply to, from the app's own record: the question the agent had just asked, and what
+    it was about. With several, the one that has this note in it."""
+    key = secret_key()
+    w = [tokens(p)[0] for p in quote.split("\n") if tokens(p)[0]]
+    said, times, their_turn, when = [], [], False, 0
+    for who, at, t in read_turns(log) if w else ():
+        if who == "agent":
+            said, their_turn = ([] if their_turn else said) + [t], False
+        elif said:
+            if any(was_said_in(fingerprint(typed_words(t)), x, key) for x in w):
+                times.append([x[-8000:] for x in said[-20:]])
+            their_turn = not at or at != when  # a button is pressed in the middle of the agent's own turn
+        when = at
+    if not times:
+        return ""
+    put = [y for x in times[:-20:-1] for y in put_to_them(x)]  # the latest time they said it first
+    there = [x for x in put if word_for_word(text, x)]
+    held = [x for x in there if check_wording(text, quote, x)[0] == "yes"] or there
+    if held:
+        return held[0]
+    if len(tokens(quote)[0]) <= 6 and PICKS_ONE.search(quote):
+        return "\n\n".join(times[-1])[-1200:]  # "the second one": the choices count as well
+    put = put_to_them(times[-1])
+    last = [y for x in sentences_in("\n\n".join(times[-1])[-1500:]) for y in x][-3:]
+    held = next((x for x in put if check_wording(text, quote, x)[0] == "yes"), "")
+    whole = [
+        x for i, x in enumerate(put) if not any(in_a_row(x) in in_a_row(y) for y in put[:i] + put[i + 1 :])
+    ]
+    return held or with_what_stood_beside(times[-1], "\n\n".join(whole[::-1]) or " ".join(last)[-400:], text)
 
 
 # ---------------------------------------------------------------- does the wording say what they said?
@@ -1707,6 +2446,7 @@ A_NO = (
     r"(?:not|never|nobody|no\s+one|no\s+longer|cannot|"
     r"(?:ca|do|does|did|wo|would|should|could|is|are|was|were|must|ai|has|have|had|need)n'?t)"
 )
+A_NO_BEFORE = re.compile(r" (?:%s|no|nor|without) " % A_NO)
 AND_THE_NEXT = r"(?:\s*,\s*(?:or\s+|and\s+|nor\s+)?|\s+(?:or|and|nor)\s+)"
 DOUBLE_NO = re.compile(
     r"""(?ix) \b (?:
@@ -1811,7 +2551,13 @@ REWORDINGS = (
     (None, " not * ; "),  # how it was before: without_what_was
     (re.compile(r"(?i)\b(?:no|not) (?:more|longer|later|bigger|higher) than\b"), " at most "),
     (re.compile(r"(?i)\b(?:no|not) (?:less|fewer|smaller|lower|earlier|sooner) than\b"), " at least "),
-    # "leave the prices out"
+    # "leave out the prices", "leave the prices out"
+    (
+        re.compile(
+            r"(?i)\b(?:leav(?:e|es|ing)|left|rul(?:e|es|ed|ing)|keeps?|kept) (?:out|off)\b(?! of\b)(?=\s+\w)"
+        ),
+        " not ",
+    ),
     (
         re.compile(
             r"(?i)\b(?:leave|leaves|left|keep|keeps|kept|take|takes|taken|took|rule|rules|"
@@ -1886,10 +2632,14 @@ TIGHT_STOPS = re.compile(
 )
 # At most it reaches along a list, "no eyebrows, teeth or blush", and not into the next thing they say
 A_LONGER_PART = r",(?=\s*(?!(?:or|nor|and)\b)(?:[^\s,.;:!?()]+\s+){4,}[^\s,.;:!?()]+)"
+AND_THEN_DO = (  # "not that font, use Georgia", but not "never phone, write or visit"
+    r",(?=\s*(?i:please |rather |always )?(?i:use|put|take|make|write|send|keep|go|call|say|give|ask|add|stick|set)\s"
+    r"(?![^.;!?\n]*\b(?i:or|nor)\b))"
+)
 WIDE_STOPS = re.compile(
     CLAUSE_STOPS
-    + r"|%s|(?i:\b(?:but|just|instead|only|if|when|unless|except|without|so|because|and then)\b)"
-    % A_LONGER_PART
+    + r"|%s|%s|(?i:\b(?:but|just|instead|only|if|when|unless|except|without|so|because|and then)\b)"
+    % (A_LONGER_PART, AND_THEN_DO)
 )
 WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)?")
 
@@ -1897,6 +2647,31 @@ WORD = re.compile(r"[^\W_]+(?:'[^\W_]+)?")
 def day_numbers(s):
     """The 6th is 6."""
     return re.sub(r"(?<=\d)(?:st|nd|rd|th)\b", "", s)
+
+
+FORMS = {
+    stem(w): stem(x.split()[0])
+    for x in (
+        "sell sold|send sent|go goes went gone going|write wrote written|take took taken|give gave given|"
+        "get got gotten|keep kept|pay paid|buy bought|make made|say said|tell told|come came|begin began begun|"
+        "speak spoke spoken|see saw seen|find found|hold held|run ran|choose chose chosen|know knew known|"
+        "think thought|bring brought|teach taught|build built|spend spent|lend lent|lose lost|meet met|feed fed|"
+        "eat ate eaten|drink drank drunk|drive drove driven|fly flew flown|grow grew grown|draw drew drawn|"
+        "wear wore worn|show shown|break broke broken|do does did done|have has had|hang hung|ring rang rung|"
+        "sing sang sung|sit sat|stand stood|win won|throw threw thrown|steal stole stolen|freeze froze frozen|"
+        "forget forgot forgotten|lay laid|lie lain|stay staying|deal dealt|mean meant|cut cutting|put putting|"
+        "set setting|let letting|shut shutting|child children|person people|man men|woman women|foot feet|"
+        "loaf loaves|half halves|shelf shelves|knife knives|life lives|invoice invoicing|bill billing|bake baking|"
+        "price pricing|close closing|store storing|reply replies replying replied|order orders ordering ordered|"
+        "deliver delivery deliveries|pay payment payments"
+    ).split("|")
+    for w in x.split()
+}
+
+
+def in_base_form(ts):
+    """Sold is sell."""
+    return {FORMS.get(t, t) for t in ts}
 
 
 def split_sides(s, wide=False, at_places=False):
@@ -1932,9 +2707,9 @@ def split_sides(s, wide=False, at_places=False):
                 out.append(cur)
                 continue
             if cur and (wide or len(cur[1]) < 8):
-                cur[1].update(terms(m.group(0)))
+                cur[1].update(in_base_form(terms(m.group(0))))
         at, lead = b, w
-    return set(terms(s)), out
+    return in_base_form(terms(s)), out
 
 
 NEGATED_LIST = re.compile(
@@ -1947,7 +2722,7 @@ NEGATED_LIST = re.compile(
 def negated_items(s):
     """ "No eyebrows, teeth or blush" rules out each of the three by itself."""
     return [
-        ("no", set(terms(x)))
+        ("no", in_base_form(terms(x)))
         for m in NEGATED_LIST.finditer(tidy(s).replace("\u2019", "'"))
         for x in re.split(r",\s*(?:or |nor )?|\s(?:or|nor)\s", m.group(2))
         if terms(x)
@@ -2405,7 +3180,13 @@ BEFORE_A_TIME = (
 NEVER_BEFORE = re.compile(
     r"(?i)\b%s\b[^.;,\n]{0,40}?\bbefore\b" % A_NO
 )  # "don't call before 9": call after 9
+BEFORE_OR_AFTER = re.compile(r"(?i)(\b(?:no|%s)\b[^.;,\n]{0,40}?)?\b(before|prior to|after|past)\b" % A_NO)
+UP_OR_DOWN = r"(?:(?:round|turn|mov|scal|bring)\w*|go(?:es|ing)?|went|put(?:s|ting)?)(?: [\w'-]+){0,2} %s"
 SIDES = r"[- ](?:hand|side|door|window|wall|ear|eye|arm|leg|knee|foot|shoe|wheel|wing|lane|turn)"
+ON_A_SIDE = (
+    "%s" + SIDES + r"|(?:top|bottom|upper|lower|far)[- ]%s|(?:to|on|at|from) the %s(?! \w)|"
+    r"(?:flush|aligned?|turn|turns|go|goes|keep|bear|swing|head|drive|walk) %s"
+)
 EITHER_OR = [
     {kind: re.compile(r"(?i)\b(?:%s)\b" % p) for kind, p in sides.items()}
     for sides in (
@@ -2424,6 +3205,8 @@ EITHER_OR = [
         ),
         dict(afternoon="afternoons?", evening="evenings?|tonight"),
         dict(first="first", last="last|final"),
+        dict(top="top", bottom="bottom"),
+        dict(up=UP_OR_DOWN % "up", down=UP_OR_DOWN % "down"),
         dict(
             until="(?:until|till|up to)" + BEFORE_A_TIME,
             since="(?:from|since|as of|starting)" + BEFORE_A_TIME,
@@ -2440,7 +3223,19 @@ EITHER_OR = [
             lower="lower(?:ed|s|ing)?|cheaper|reduc(?:e|es|ed|ing)|decreas(?:e|es|ed|ing)",
         ),
         dict(buy="buy|buys|buying|bought", sell="sell|sells|selling|sold"),
-        dict(left="left" + SIDES, right="right" + SIDES),
+        dict(left=ON_A_SIDE % (("left",) * 4), right=ON_A_SIDE % (("right",) * 4)),
+        dict(
+            short="short(?:er)?",
+            long=r"(?<!no )(?<!any )(?<!as )(?<!how )(?<!so )long(?:er)?(?! as\b| ago\b| term\b)",
+        ),
+        dict(same="same|identical", other="different|another|next|following"),
+        dict(big="big(?:ger)?|larger?", small="small(?:er)?"),
+        dict(light="light(?:er)?", dark="dark(?:er)?"),
+        dict(hot="hot(?:ter)?", cold="cold(?:er)?"),
+        dict(thick="thick(?:er)?", thin="thin(?:ner)?"),
+        dict(formal="formal(?:ly)?", informal="informal(?:ly)?|casual(?:ly)?"),
+        dict(public="public(?:ly)?", private="private(?:ly)?"),
+        dict(inside="inside|indoors", outside="outside|outdoors"),
         dict(
             included=r"(?:gst|vat|tax|postage|delivery)\W+(?:is |are )?(?:incl\w*|in)|incl\w*\W+(?:gst|vat|tax|postage|delivery)",
             on_top=r"(?:plus|ex|excl\w*|before|without)\W+(?:gst|vat|tax|postage|delivery)|(?:gst|vat|tax|postage|delivery)\W+(?:is |are )?(?:extra|on top|excl\w*)",
@@ -2466,13 +3261,23 @@ def with_or_without(text, theirs):
 
 def the_other_one(text, theirs):
     """Of two words that rule each other out, such as before and after, the one they said and the one the agent did."""
+    ways = [BEFORE_OR_AFTER.findall(s) for s in (theirs, text)]
+    alike = what_comes_first(theirs) & what_comes_first(text)
+    if alike:
+        ways = [()]  # "bread before cakes", "cakes after bread"
+    if all(ways) and all(
+        len({bool(no) for no, _ in x}) == 1 for x in ways
+    ):  # "never before six", "never after six"
+        nos, words = zip(*((bool(x[0][0]), {w.lower() in ("after", "past") for _, w in x}) for x in ways))
+        if nos[0] == nos[1] and not words[0] & words[1]:
+            return ways[0][0][1], ways[1][0][1]
     text, theirs = (NEVER_BEFORE.sub(" after ", s) for s in (text, theirs))
-    text, theirs = (re.sub(r"\s+", " ", reworded(s)) for s in (text, theirs))
+    text, theirs = (re.sub(r"\s+", " ", reworded(re.sub(r"\s*\n\s*", ". ", s))) for s in (text, theirs))
     text, theirs = (re.sub(r"(?i)(?<=\d)\s?([ap])\.?m\b", r" \1m", s) for s in (text, theirs))
     for sides in EITHER_OR:
         there = {kind: m for kind, m in ((k, p.search(theirs)) for k, p in sides.items()) if m}
         here = {kind: m for kind, m in ((k, p.search(text)) for k, p in sides.items()) if m}
-        if there and here and not set(there) & set(here):
+        if there and here and not set(there) & set(here) and not (alike and "before" in sides):
             return next(iter(there.values())).group(0).strip(), next(iter(here.values())).group(0).strip()
     return None
 
@@ -2510,17 +3315,22 @@ UNSETTLED = re.compile(
     r"how about|considering|leaning|toying|probably|or something)\b"
 )
 ONLY_WORD = re.compile(
-    r"(?i)(?<!if )\bonly\b(?! (?:if|when|after|once|thing|problem|issue|reason|question)\b)"
+    r"(?i)(?<!if )\bonly\b(?! (?:if|when|after|once|then|thing|problem|issue|reason|question)\b)"
 )
 ADDRESS = re.compile(
     r"(?i)\b[\w.+-]+@[\w-]+(?:\.[\w-]+)+|(?:https?://|www\.)[^\s\"'<>)]+|(?<!\w)@[a-z]\w{2,}|"
     r"\+?\d[\d\s().-]{7,}\d|\b[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){3,}"
 )
 SOUNDS_LIKE_ANSWER = re.compile(
-    r"(?i)^\W*(?:yes|yeah|yep|yup|ya|no|nope|nah|ok|okay|sure|right|correct|exactly|agreed?|perfect|"
+    r"(?i)^\W*(?:thank(?:s| you)\b[\w' ]{0,25}[,.!]+\s*|(?:oh|ah|aha|well|haha|hey|hi|hm+|um+|so)\W+)*"
+    r"(?:(?:yes|yeah|yep|yup|ya|no|nope|nah|ok|okay|sure|right|correct|exactly|agreed?|perfect|"
     r"great|good|fine|do (?:it|that)|go (?:ahead|with|for)|let'?s|leave|keep|drop|kill|the (?:first|"
     r"second|third|last|other|top|bottom|former|latter|blue|red)|that one|this one|both|neither|"
-    r"either|option|number|same|sounds|works|approved?|not (?:that|yet)|none|si|sí|oui|ja|nein|sim)\b"
+    r"either|option|number|same|sounds|works|approved?|not (?:that|yet|at all)|none|si|sí|oui|ja|nein|sim|"
+    r"makes sense|looks (?:good|great|fine|right|ok(?:ay)?)|all (?:good|fine|ok(?:ay)?|right|correct)|"
+    r"everything(?:'s| is)? (?:good|fine|ok(?:ay)?|right|correct))\b|"
+    # "stop, we're open then", but not "stop putting emojis in my posts"
+    r"(?:please|absolutely|definitely|stop|do ?n'?t|all of (?:it|them|that))(?=\s*(?:[,.;:!\n]|$)))"
 )
 
 SMALL_TERMS = set(terms("until till unless except before after without while during per via within"))
@@ -2550,10 +3360,17 @@ JOB_TERMS = set(
 )
 
 
+AS_A_DIGIT = {stem(w): str(n) for w, n in NUMBER_WORDS.items() if 1 < n <= 20}
+
+
+def in_digits(ts):
+    return {AS_A_DIGIT.get(t, t) for t in ts}
+
+
 def condition_terms(s, m):
     """What a condition says: the words after it, up to the next mark or eight words on."""
     says = re.split(r"[.!?;:,\n\u2014]", s[m.end() :], maxsplit=1)[0]
-    return set(terms(day_numbers(" ".join(says.split()[:8]))))
+    return in_base_form(terms(day_numbers(" ".join(says.split()[:8]))))
 
 
 MARKS = (
@@ -2589,7 +3406,7 @@ def added_parts(text, told):
     """
     out = []
     for c in CLAUSE_SPLIT.split(text):
-        t = set(terms(c or "")) - SMALL_TERMS - NEGATION_TERMS - FILLER_TERMS
+        t = in_base_form(terms(c or "")) - SMALL_TERMS - NEGATION_TERMS - FILLER_TERMS
         if len(t) >= 2 and len(t & told) * 3 <= len(t):
             out.append(re.sub(r"\s+", " ", c).strip())
     return out
@@ -2605,6 +3422,7 @@ def ruled_out_in(p):
 
 
 TWO_IN_ONE = ("without", "unless", "except")
+A_CONDITION = ("unless", "except")
 
 
 def bans_in(p):
@@ -2630,6 +3448,45 @@ def could_rule_out(p):
     return union(g for (_, g), wanted in zip(groups, asked_for(groups)) if not wanted)
 
 
+def in_one_form(ts):
+    """Sold is sell, and six is 6."""
+    return in_digits(in_base_form(ts))
+
+
+SAYS_LITTLE = in_one_form(
+    GENERIC_TERMS
+    | FILLER_TERMS
+    | JOB_TERMS
+    | SMALL_TERMS
+    | NEGATION_TERMS
+    | {stem(w) for w in ASKING_WORDS}
+    | set(
+        terms(
+            "rule rules standing memory note use using used usual usually any anyone anything each every all "
+            "stay stays "
+            "stayed go goes gone going come comes be been has have get gets belong belongs sit sits appear appears put "
+            "place placed happen happens remain remains need needs want wants like would should must will can may "
+            "accept accepted allow allowed called named little less fewer"
+        )
+    )
+) - in_one_form(
+    stem(w)
+    for w in (
+        "first second third last top bottom same other left right small big check call reply replies replying answer "
+        "draft letter late two three four five"
+    ).split()
+)
+
+
+def content(s):
+    """What a statement is about, without the little words around it."""
+    return in_one_form(split_sides(re.sub(r"(?i)\b(?:called|named)\b", " ", s))[0]) - SAYS_LITTLE
+
+
+def in_their_words(ts, s):
+    return ", ".join(list(dict.fromkeys(w for w in WORD.findall(s) if in_one_form(terms(w)) & ts))[:4])
+
+
 def is_answer(quote):
     """Do these words only make sense as an answer? Then what they answered counts as part of them. A full
     instruction has to stand on its own.
@@ -2646,7 +3503,14 @@ def check_wording(text, quote, asked=""):
     much of it is in their words. Their own words are what gets shown whenever it doesn't hold, and those
     are never wrong. `tests/wordings.json` has the notes this is measured on.
     """
-    return Wording(text, quote, asked).verdict()
+    return Wording(*map(without_long_runs, (text, quote, asked))).verdict()
+
+
+def without_long_runs(s):
+    """A pasted key of 8,000 letters, or as many blanks, says nothing, and going through it for words takes seconds."""
+    s = re.sub(r"\s{20,}", lambda m: "\n\n" if m.group(0).count("\n") > 1 else " ", s)
+    s = re.sub(r"([^\w\s])(?: ?\1){20,}", r"\1\1\1", s)
+    return re.sub(r"[A-Za-z0-9_+/=%.'\u2019-]{250,}", lambda m: m.group(0)[:120] + m.group(0)[-80:], s)
 
 
 AN_HOUR = r"(\d{1,2}|%s)\b(?! ?%%)" % "|".join(w for w, n in NUMBER_WORDS.items() if n in range(1, 13))
@@ -2731,11 +3595,138 @@ def is_themselves(name, words):
     return " " not in name and any(x.lower() in THEMSELVES for x in WORD.findall(words))
 
 
+IS_NEVER = re.compile(
+    r"(?i)(^[\"'\u201c\u2018]?|[.;:,\n]\s*[\"'\u201c\u2018]?|[\"\u201c\u2018]|\bthat )"
+    r"((?:[\w'-]+ ){0,4}?[\w'-]+) (?:(?:is|are|was|were|be|gets?|got) (?:never|not)|"
+    r"isn'?t|aren'?t|wasn'?t|weren'?t) "
+)
+
+
+CONDITION_FIRST = re.compile(
+    r"(?i)(^|[.!?;\n]\s*)((?:except|unless|apart from|other than|without)\b[^,.;:!?\n]{2,80}),\s+([^.;!?\n]+)"
+)
+
+
+def no_first(s):
+    """ "Bread is never sold" is "never sell bread", and "except on Sundays, never" is "never, except on Sundays"."""
+    s = CONDITION_FIRST.sub(r"\1\3, \2", tidy(s).replace("\u2019", "'"))
+    return IS_NEVER.sub(r"\1never \2 ", s)
+
+
+A_CAPITAL = re.compile(r"\b[A-Z][a-z][\w'-]*")
+MONTH_STEMS = in_one_form(
+    terms("january february march april may june july august september october november december")
+)
+A_WEEKDAY_STEM = re.compile(r"(?:mon|tues|wednes|thurs|fri|satur|sun|week)day|weekend")
+AND_THEN = re.compile(
+    r"(?i)[\s,;.]*\b(?:and )?(?:only )?(?:then|after(?:wards| that)|next|finally)\b"
+    r"(?! (?:week|month|year|day|time|to)\b)"
+)
+A_PLACE_WORD = set("to at on in for with from by of under over before after until till".split())
+
+
+A_ROW = re.compile(r"(?i)^[\s,]*(?:and|or|&)?\s*$")
+A_TURN = set("first later last top bottom left right inside outside upstairs downstairs early late".split())
+
+
+IT_COMES = {
+    stem(x)
+    for x in "come comes go goes stand stands be is are put placed listed follow follows stay stays".split()
+}
+
+
+def what_comes_first(s):
+    """ "Bread comes before cakes", and "cakes after bread"."""
+    out = set()
+    for a, how, b in re.findall(
+        r"(?i)([^,;:.!?\n]{1,60}?) (before|after) (?:the |a |an |any |my |our |your )?([\w'-]+)", s
+    ):
+        a = next(
+            (x for w in reversed(WORD.findall(a)) for x in content(w) if stem(w.lower()) not in IT_COMES), ""
+        )
+        b = next(iter(content(b)), "")
+        if a and b:
+            out.add((a, b) if how.lower() == "before" else (b, a))
+    return out
+
+
+def goes_with(s, names):
+    """What stands together with each name, each amount and each day of a text: the other words of that part of it, the
+    little word before it, what's counted, and for names who comes first ("by Ben" does). Ben, Mira and Lena in a row
+    are one thing here. In "check the stock first and only then confirm", first and then count as well.
+    """
+    out = {k: defaultdict(set) for k in ("name", "amount", "day", "turn", "word")}
+    s = re.sub(
+        r"(?i)\b(?!first)(?:%s)\b" % "|".join(NUMBER_WORDS),
+        lambda m: str(NUMBER_WORDS[m.group(0).lower()]),
+        s,
+    )
+    s = AND_THEN.sub(" , later ", s)
+
+    def kind(w, t):
+        if w in A_TURN:
+            return "turn"
+        return "day" if A_WEEKDAY_STEM.match(t) else "amount" if t[:1].isdigit() else "name" * (t in names)
+
+    row = [
+        (m.group(0).lower(), m.start(), m.end())
+        for m in WORD.finditer(s)
+        if m.group(0).lower() not in ("and", "or")
+    ]
+    row = [(w, next(iter(in_one_form(terms(w))), ""), a, e) for w, a, e in row]
+    row = [(w, t, kind(w, t), a, e) for w, t, a, e in row]
+    starts, inside = list(range(len(row))), []
+    for i, (x, y) in enumerate(zip(row, row[1:]), 1):
+        if x[2] and x[2] == y[2] != "turn" and A_ROW.match(s[x[4] : y[3]]):
+            starts[i] = starts[i - 1]
+            inside.append((x[4], y[3]))
+    ends = [m for m in CLAUSE_SPLIT.finditer(s) if not any(a <= m.start() < e for a, e in inside)]
+    parts = defaultdict(list)
+    for i, x in enumerate(row):
+        parts[sum(m.end() <= x[3] for m in ends)].append(i)
+    for part in parts.values():
+        groups = defaultdict(list)
+        for i in part:
+            if row[i][2]:
+                groups[starts[i]].append(i)
+        order = [g for g in groups.values() if row[g[0]][2] == "name"]
+        order.sort(
+            key=lambda g: row[g[0] - 1][0] != "by" and row[g[0] - 1][0] != "from"
+            if g[0] in part[1:]
+            else True
+        )
+        for g in groups.values():
+            k, own = row[g[0]][2], {row[i][1] for i in g}
+            its = {("with", row[i][1]) for i in part if row[i][1] and row[i][1] not in own and row[i][2] != k}
+            before = row[g[0] - 1][0] if g[0] - 1 in part else ""
+            if before in A_PLACE_WORD and not (k == "name" and before in ("by", "from")):
+                its.add(("after", before))
+            if sum(row[x[0]][2] == k for x in groups.values()) > 1 and k != "name" and g[-1] + 1 in part:
+                its.add(("counts", row[g[-1] + 1][1]))
+            if k == "name":
+                its |= {("comes before", row[i][1]) for x in order[order.index(g) + 1 :] for i in x}
+            for t in own:
+                out[k][t] |= its
+        its = {row[i][1] for i in part} - SAYS_LITTLE - {""}
+        for t in its:
+            out["word"][t] |= its - {t}
+    return out
+
+
+def changed_places(here, there, v, w):
+    """Would theirs be closer to yours if these two changed places?"""
+    turned = lambda side, a, b: {(how, {a: b, b: a}.get(x, x)) for how, x in side}
+    now = len(here[v] & there[v]) + len(here[w] & there[w])
+    then = len(here[v] & turned(there[w], v, w)) + len(here[w] & turned(there[v], v, w))
+    return then > now
+
+
 class Wording:
     """An agent's wording beside the owner's own words. Every look gives a verdict and the reason, or nothing."""
 
     def __init__(self, text, quote, asked):
-        asked = asked if is_answer(quote) else ""
+        self.beside, asked = apart(asked) if is_answer(quote) else ("", "")
+        self.as_they_are = text[:1500], quote, asked
         text, quote, asked = (
             clock_in_digits(tidy(x).replace("\u2019", "'").strip()) for x in (text[:1500], quote, asked)
         )
@@ -2760,6 +3751,167 @@ class Wording:
     def verdict(self):
         if not self.terms or self.text == self.quote:
             return "yes", ""
+        return self.by_the_question() if self.asked else self.either_way(self.as_they_are[2])
+
+    def either_way(self, asked):
+        """Their own words have to say it. "Bread is never sold after six" is "never sell bread after six"."""
+        text, quote, _ = self.as_they_are
+        fit, why = Wording(text, quote, asked).by_its_words()
+        if fit == "differs":
+            again = Wording(no_first(text), no_first(quote), asked).by_its_words()
+            fit, why = again if again[0] == "yes" else (fit, why)
+        return fit, why
+
+    def by_the_question(self):
+        """Where their words only answer something: what they said to it, and what that says of this note."""
+        text, quote, asked = self.as_they_are
+        question, about = asked_about(asked, text)
+        says = answer_to(quote, text + "\n" + asked, question, asked)
+        w = set(tokens(quote)[0])
+        if says == "none":
+            return "unsaid", "that isn't a yes"
+        denies = set(tokens(quote)[0][:1]) & (A_PLAIN_NO - (ENDS_IT & set(tokens(question)[0])))
+        if ANYTHING_AGAINST_IT.search(in_a_row(question)):  # "Any objection?" "None"
+            denies = set(tokens(quote)[0][:1]) & A_PLAIN_YES
+            fine = says == "no" or w & APPROVES and not w & A_PLAIN_YES
+            says = says and ("yes" if fine else "no")
+        lines = listed(asked)
+        which = picked(quote, len(lines)) if len(lines) > 1 else None
+        if which is not None:
+            return self.by_what_they_picked(lines, which, about)
+        meant, not_meant = one_of_two(quote, question)
+        if content(text) & not_meant and not content(text) & meant:
+            return "differs", "that isn't the one they meant"
+        by_themselves = not says and self.either_way("")[0] == "yes"
+        if not by_themselves and about_the_past(question, text):
+            return "differs", "they were asked how it was"
+        told = asked + "\n" + quote
+        always = SAYS_ALWAYS.search(text)
+        job = A_JOB.match(A_WHEN.sub(" ", OPENS_WITH.sub(" ", in_a_row(question))))
+        a_job = about == "do" or job and job.group(1) not in OF_THE_MEMORY
+        if (
+            always
+            and a_job
+            and self.is_about(question)
+            and not (SAYS_ALWAYS.search(told) or LASTING.search(told))
+        ):
+            return "differs", 'yours says "%s", and they were asked about one job' % always.group(0)
+        every_week = {x.lower() for x in EVERY_WEEK.findall(text)} - {
+            x.lower() for x in EVERY_WEEK.findall(told)
+        }
+        for day in every_week if not LASTING.search(told) else ():
+            if re.search(
+                r"(?i)\b%s\b" % day, told if a_job else asked
+            ):  # "Shall we close at one on Saturday?"
+                return "differs", "they were asked about one %s, and yours says every" % day.capitalize()
+        there = word_for_word(text, asked)
+        if (
+            there
+            and not says
+            and not A_YES & w
+            and (SAYS_NO & w or not self.own)
+            and not set(terms(quote)) & set(terms(text))
+        ):
+            says = "no" if SAYS_NO & w else "end"  # "no, that was a one-off"
+        # They said yes to what the question itself says, and to what stands before it only when that's what it is about
+        put = question if question and about != "note" and not PICKS_ONE.search(quote) else asked
+        if about in ("do", "else") and says and (there or not self.is_about(question)):
+            return "unsaid", "what they said %s to is something else" % ("yes" if says == "yes" else "that")
+        if there and says:
+            if (says == "yes") == (about == "over") or says == "end":
+                return "differs", "they said %s" % ("no to it" if says == "no" else "it's over")
+            if about in ("own", "other") and not word_for_word(text, question):
+                return "differs", "that stood beside what they said yes to"
+            return "yes", ""
+        if by_themselves:
+            return "yes", ""
+        fit, why = self.by_a_yes(put) if says == "yes" else self.by_a_no(put, question, about, says, denies)
+        if fit == "unsaid" and self.is_about(
+            question if about in ("do", "else") else self.beside + "\n" + asked
+        ):
+            fit = "differs"  # the question and their answer are shown
+        return fit, why
+
+    def is_about(self, said):
+        return bool(content(self.text) & content(said))
+
+    def by_what_they_picked(self, lines, which, about):
+        text, quote, _ = self.as_they_are
+        its = {i for i, x in enumerate(lines) for y in statements(text) if word_for_word(y, x)}
+        if about == "over":  # "Which of these can go?"
+            which = set(range(len(lines))) - which
+        if its:
+            return ("yes", "") if its <= which else ("differs", "that isn't one of those they meant")
+        fit, why = self.by_a_yes("\n".join(lines[i] for i in sorted(which)))
+        return ("differs" if fit == "unsaid" and self.is_about("\n".join(lines)) else fit), why
+
+    def by_a_no(self, put, question, about, says, denies):
+        """ "No", or more than a yes or a no."""
+        text, quote, asked = self.as_they_are
+        content_of_it, around = without_the_asking(put)
+        if not says and not self.own and not A_YES & set(tokens(quote)[0]) and not PICKS_ONE.search(quote):
+            return "differs", "that isn't a yes"
+        if says and about == "note" and THE_NOTE.search(in_a_row(question)):
+            return "differs", "they said no to it"
+        if denies or says == "no":  # a yes would have made it theirs, so this doesn't
+            if Wording(text, "yes", put).by_its_words()[0] == "yes" or any(
+                x.strip() and check_wording(text, x)[0] == "yes" for x in (content_of_it, around)
+            ):
+                return "differs", "they said no to it"
+        fit, why = self.either_way(put)
+        if fit == "yes" and says:
+            fit, why = self.word_by_word(text, content_of_it, put + " " + quote)
+        return fit, why
+
+    def by_a_yes(self, put):
+        """They said yes and nothing else. So the note has to say what the question says, as if they had typed that.
+        And here one word in the place of another is too much already: the question itself, which is shown instead, is
+        always true, and a wrong rule in their name is worse than a clumsy one."""
+        text, quote, asked = self.as_they_are
+        put, around = without_the_asking(put)
+        got = "unsaid", "what they said yes to is something else"
+        for theirs in (put, put + "\n" + around) if around else (put,):
+            fit, why = check_wording(text, theirs) if theirs.strip() else got
+            if fit == "yes":
+                fit, why = self.word_by_word(text, theirs, asked + " " + quote)
+            if fit == "yes":
+                return fit, why
+            got = (fit, why) if got[0] == "unsaid" else got
+        return got
+
+    def word_by_word(self, text, theirs, told):
+        mine = content(self.without_days)
+        new = mine - in_one_form(terms(told)) - content(told)
+        mine = mine | content(self.text)
+        left = set()
+        for part in Wording(text, theirs, "").parts_it_rests_on():
+            its = content(part)
+            if its & mine and (len(its & mine) * 3 >= len(its) or len(its) < 4):
+                left |= content(ITS_VERB.sub(" ", part)) - mine - in_one_form(terms(self.quote))
+        question = asked_about(self.as_they_are[2], text)[0]
+        may, must = IT_MAY.search(question), IT_MUST.search(question)
+        if may and not SAYS_MAY.search(text) or must and SAYS_MAY.search(text) and not IT_MUST.search(text):
+            return "differs", 'they were asked if it "%s", and yours says something else' % (
+                may or must
+            ).group(0)
+        for one, other in (
+            x for m in ONE_OR_THE_OTHER.finditer(theirs) for x in (m.groups(), m.groups()[::-1])
+        ):
+            if content(one) & content(self.quote) and content(one) & mine:
+                left -= content(other)  # "Tuesday or Thursday?" "Thursday"
+        if new and not left and re.search(r"(?i)\bno\b", theirs):
+            # "bread is never sold after six" adds nothing to "no bread after six"
+            new -= content(" ".join(re.findall(r"(?i)(?:\bnever|\bnot|n't) ([\w'-]+)", self.text)))
+        if new and left:
+            return "differs", "they were asked about %s, and yours says %s" % (
+                in_their_words(left, theirs),
+                in_their_words(new, text),
+            )
+        if new:
+            return "loose", "yours adds %s" % in_their_words(new, text)
+        return ("differs", "yours leaves out %s" % in_their_words(left, theirs)) if left else ("yes", "")
+
+    def by_its_words(self):
         return (
             self.addresses()
             or self.another_subject()
@@ -2767,6 +3919,7 @@ class Wording:
             or self.names()
             or self.turned_round()
             or self.ruled_out()
+            or self.swapped()
             or self.conditions()
             or self.additions()
         )
@@ -2864,6 +4017,11 @@ class Wording:
                 there.append(
                     ("no", self.asked_terms, self.asked_terms)
                 )  # "leave it out" is about what was asked
+        # "never sell the last of them: put ten aside, unless it's a holiday" has their "unless" where they had it
+        theirs = [thing for w, _, thing in there if w in A_CONDITION]
+        for w, g in split_sides(self.text, True)[1]:
+            if w in A_CONDITION and any(len(g & x) * 2 > len(x) for x in theirs):
+                self.may_no |= g
         f = flipped(there, self.terms, self.may_no)
         groups = split_sides(self.text)[1]
         needs = union(g for (_, g), wanted in zip(groups, asked_for(groups)) if wanted)
@@ -2896,6 +4054,36 @@ class Wording:
                     about = ", ".join(sorted(hit)[:3])
                     return "differs", 'they said "%s" about %s, and yours doesn\'t' % (w, about)
 
+    def swapped(self):
+        """ "Ben orders and Mira checks" has the very words of "Mira orders and Ben checks"."""
+        both = [without_what_was(x)[0] for x in (self.text, self.theirs[-3000:])]
+        named = (
+            lambda pattern, x: {t for y in pattern.findall(x) for t in in_one_form(terms(y))}
+            - SAYS_LITTLE
+            - MONTH_STEMS
+        )
+        sure = union(named(A_NAME, x) for x in both)
+        names = union(named(A_CAPITAL, x) for x in both)  # a capital at the start of a sentence says little
+        for x in both:
+            if named(A_CAPITAL, x) & sure:  # and nothing at all where they type without any
+                names -= named(re.compile(r"(?<![\w'-])[a-z][\w'-]*"), x)
+        first = [what_comes_first(x) for x in both]
+        for a, b in first[0]:
+            if a != b and (b, a) in first[1] - first[0]:
+                a, b = (in_their_words({x}, both[0]) for x in (a, b))
+                return "differs", 'yours has "%s" and "%s" the other way round' % (a, b)
+        here, there = (goes_with(x, names) for x in both)
+        mine, theirs = here.pop("word"), there.pop("word")
+        for v, w in itertools.combinations(sorted(set(mine) & set(theirs))[:24], 2):
+            # "emails in blue, letters in black": here only when all the rest is the same
+            if mine[v] and mine[w] and mine[v] != theirs[v] and (mine[v], mine[w]) == (theirs[w], theirs[v]):
+                return "differs", 'in yours "%s" and "%s" have changed places' % (v, w)
+        for kind in here:
+            for v, w in itertools.combinations(sorted(set(here[kind]) & set(there[kind]))[:30], 2):
+                if kind != "name" or {v, w} & sure:
+                    if changed_places(here[kind], there[kind], v, w):
+                        return "differs", 'in yours "%s" and "%s" have changed places' % (v, w)
+
     def conditions(self):
         """An "only if", an "only" or a "maybe" of theirs that went missing, and a condition they never made."""
         for q in self.use:
@@ -2904,7 +4092,7 @@ class Wording:
                 return found
         for m in FIRM_CONDITION.finditer(self.plain):
             c = condition_terms(self.plain, m)
-            if c and not c & self.told:
+            if c and not in_digits(c) & in_digits(self.told):
                 return "differs", 'yours adds "%s"' % " ".join(self.plain[m.start() :].split()[:7])
 
     def left_out(self, q):
@@ -2912,7 +4100,8 @@ class Wording:
             for m in pattern.finditer(q):
                 c = condition_terms(q, m) - (JOB_TERMS if pattern is SOFT_CONDITION else set())
                 main = split_sides(q)[0] - c - SMALL_TERMS  # "when you write for me" limits nothing
-                if c and not c & (self.terms | self.days) and len(main & self.terms) * 2 >= len(main):
+                here = in_digits(self.terms | self.days)
+                if c and not in_digits(c) & here and len(main & self.terms) * 2 >= len(main):
                     return "differs", 'yours leaves out "%s"' % " ".join(q[m.start() :].split()[:7])
         main = split_sides(q)[0] - SMALL_TERMS
         if len(main & self.terms) * 2 < len(main):
@@ -2926,8 +4115,14 @@ class Wording:
 
     def additions(self):
         for_good = FOR_GOOD_AND_ALL.search(self.plain)
-        if for_good and is_one_off(self.quote) and not LASTING.search(self.asked):
+        errand = (
+            AN_ERRAND.match(self.quote) and SAYS_ALWAYS.search(self.plain) and not LASTING.search(self.quote)
+        )
+        if for_good and (errand or is_one_off(self.quote)) and not LASTING.search(self.asked):
             return "loose", 'yours says "%s", and they said it about the piece in hand' % for_good.group(0)
+        only = ONLY_WORD.search(self.text) or ONLY_IN_OTHER_WORDS.search(self.text)
+        if only and not SAYS_ONLY.search(self.theirs):
+            return "loose", 'yours says "%s"' % only.group(0).strip()
         more = added_parts(self.plain, self.told)
         more += [x for x in self.new_names if x not in " ".join(more)]
         what_was = [
@@ -2939,17 +4134,149 @@ class Wording:
         if more:
             return "loose", 'yours adds "%s"' % '", "'.join(x[:80] for x in more[:3])
         fresh = self.fresh - FILLER_TERMS
+        for p in statements(self.plain):  # they said bread, and it says bread and cakes
+            one = split_sides(p)[0] & fresh
+            for m in TWO_THINGS.finditer(p) if len(one) == 1 else ():
+                pair = {stem(x.lower()) for x in m.groups()}
+                if pair & one and pair - one <= self.told and len(pair) == 2:
+                    return "loose", 'yours says "%s"' % m.group(0)
         if self.share >= 0.6 or len(fresh) <= 1:
-            return "yes", ""
+            return self.one_word_for_another() or self.a_limit_left_out() or ("yes", "")
         return "loose", "yours adds: " + ", ".join(sorted(fresh)[:6])
 
+    def parts_it_rests_on(self):
+        return [y for x in self.rests_on() for y in A_PART.split(A_REASON.split(x)[0])]
 
+    def a_limit_left_out(self):
+        """ "Never phone customers", when they said "at the weekend": their very words, but for when, where or whom."""
+        mine = content(self.text) | content(self.without_days)
+        if mine - in_one_form(terms(self.theirs)) - content(self.theirs):
+            return None
+        for part in (x for x in self.parts_it_rests_on() if len(WORD.findall(x)) <= 12):
+            left = {x for x in content(part) - mine if not re.fullmatch(r"(?:19|20)\d\d", x)}  # "3 May 2019"
+            for m in A_LIMIT.finditer(part) if left and content(part) & mine else ():
+                if left <= content(m.group(0)):
+                    return "differs", "yours leaves out %s" % in_their_words(left, part)
+
+    def one_word_for_another(self):
+        """ "Cakes are never sold after six", when they said bread: a short statement, the same but for one word."""
+        mine = content(self.without_days)
+        new = mine - in_one_form(terms(self.theirs))
+        for part in self.parts_it_rests_on() if len(new) == 1 else ():
+            gone = content(part) - mine
+            if len(gone) == 1 and 1 <= len(mine) - 1 == len(content(part) & mine) <= 5:
+                was, now = in_their_words(gone, part), in_their_words(new, self.text)
+                a, b = was.lower(), now.lower()
+                mistyped = a[:4] == b[:4] or sorted(a) == sorted(b)
+                if a and b and not mistyped and not one_thing(a, b) and not {a, b} & set(UNITS):
+                    return "differs", 'they said "%s", and yours says "%s"' % (was, now)
+
+
+A_LIMIT = re.compile(
+    r"(?i)\b(?:in|at|on|by|to|over|under|above|below|for|from|during|with|and|or)\s+[^,.;:!?()\n]+"
+)
+ONE_THING = [  # by whatever name
+    set(x.split())
+    for x in (
+        "kid child children toddler|customer client guest buyer|shop store|email mail message|phone call ring|"
+        "invoice bill|holiday vacation break leave|photo picture image shot|staff team crew employee colleague|"
+        "cookie biscuit|movie film video|meeting appointment call|job task work|answer reply respond response|"
+        "repair fix mend|big large|small little|quick fast|quote offer estimate|parcel package box|"
+        "trash rubbish garbage bin|flat apartment|autumn fall|mum mom mother|dad father|road street|price cost rate|"
+        "delivery shipment|deliver ship send|start begin open|end finish stop close|buy purchase order|"
+        "car van truck lorry vehicle|dog puppy|cat kitten|page site website|text message|owner boss|morning am|"
+        "afternoon pm|evening night|each every|user member|chat conversation|note reminder|doctor dr"
+    ).split("|")
+]
+
+
+def one_thing(a, b):
+    """Is a kid the same as a child, and a car as the cars?"""
+    return any({a, a[:-1]} & x and {b, b[:-1]} & x for x in ONE_THING)
+
+
+APPROVES = set("fine good great perfect ok okay right correct nice sure".split())
+A_PLAIN_YES = set("yes yeah yeh yep yup ye y do would have".split())
+A_PLAIN_NO = set("no nope nah wrong stop don't dont".split())
+ABOUT_THE_PAST = re.compile(
+    r"(?i)^\W*(?:(?:so|and|but|also|then|ok(?:ay)?)\W+)*"
+    r"(?:(?:(?:what|when|where|who|why|which|how)(?: [\w'-]+){0,3}? )?"
+    r"(?:did|was|were|had|didn'?t|wasn'?t|weren'?t|hadn'?t) "
+    r"(?!(?:you|i|we|that|this|it|those|these) (?:mean|meant|say|said|tell|told|get|got|right|correct|you|yours|your|"
+    r"from|want|wish|decided?|agreed?|settled?|fix(?:ed)?|final|under\w+|hear|heard|miss|missed|forget|read|catch|"
+    r"ask|asked|rule|choose|pick|prefer|like|need)\b)|(?:[\w'-]+ ){1,4}used to )"
+)
+A_WHEN = re.compile(r"^ (?:when|where|how|at what time|(?:on |at )?(?:what|which) (?:day|time|date)) ")
+OF_THE_MEMORY = set("remember keep save note store record log".split())  # "Shall I remember ...?" is no job
+SAYS_ALWAYS = re.compile(
+    r"(?i)\b(?:always|every(?:thing|where|one|body)?|each|any ?time|whenever|from now on|in future|as a rule)\b"
+)
+EVERY_WEEK = re.compile(
+    r"(?i)\b(?=(?:every|each) (?:mon|tues|wednes|thurs|fri|satur|sun)day\b|\w+days\b)"
+    r"(?:(?:every|each) )?((?:mon|tues|wednes|thurs|fri|satur|sun)day)s?\b"
+)
+IT_MAY = re.compile(
+    r"(?i)\b(?:allowed|permitted)\b|\b(?:can|could|may|might)(?= (?!i\b|we\b|you\b|me\b|us\b)[\w'-]+ )"
+)
+SAYS_MAY = re.compile(
+    r"(?i)\b(?:can|could|may|might|allowed|permitted|welcome|fine|ok|okay|free|possible|cannot|can't|never|no|not|"
+    r"let|lets)\b"
+)
+IT_MUST = re.compile(r"(?i)\b(?:must|ha(?:ve|s) to|needs? to|obliged|required|ought to)\b")
+ONE_OR_THE_OTHER = re.compile(r"((?:[\w'-]+ ){0,3}[\w'-]+),? or ((?:[\w'-]+ ){0,3}[\w'-]+)")
+IS_DONE = re.compile(  # "is sold" is no "sold"
+    r"(?i)(?:\b(?:is|are|be|been|being|am|gets?|stays?|keeps?|remains?)|'s|'re)(?: [\w'-]+){0,3}? "
+    r"(?:sold|paid|bought|made|said|told|left|kept|sent|\w+ed)\b"
+)
+WAS_SO = re.compile(
+    r"(?i)\b(?:was|were|did|had|used to|went|gave|took|came|wrote|ran|began|drove|chose|broke|knew|saw|spoke|"
+    r"(?:i|we|you|they|he|she|it|owner) (?:sold|paid|bought|made|said|told|left|kept|sent|got|\w+ed))\b"
+)
+
+
+def about_the_past(question, text):
+    """ "Was bread sold after six?" A yes to that makes no rule of it. "Did you say that?" is about now."""
+    asks = ABOUT_THE_PAST.match(question) and not THE_NOTE.search(in_a_row(question))
+    return (
+        asks
+        and content(text) & content(IN_QUOTES.sub(" ", question))
+        and not WAS_SO.search(IS_DONE.sub(" ", text))
+    )
+
+
+A_REASON = re.compile(
+    r"(?i)[,;]? (?:because|since|so that|as (?:the|we|it|they|you)|seeing that|given that)\b"
+)
+A_PART = re.compile(
+    r"(?i)[,;:]\s+(?!%s|(?:and |or )?(?:only|but|even|not)\b)(?:and |or )?|"
+    r"\s+and\s+(?!%s)(?=(?:always|never|no|not|don't|do|use|that)\b)" % (HANGS_ON, HANGS_ON)
+)
+ITS_VERB = re.compile(  # "never sold", "we sell", "always send": it can go unsaid, "no bread after six"
+    r"(?i)(?:(?<=\bnot )|(?<=\bare )|(?<=\bwas )|(?<=\bnever )|(?<=n't )|(?<=\bis )|(?<=\bbe )|(?<=\bstop )|"
+    r"(?<=\bwe )|(?<=\byou )|(?<=\balways )|^)[\w'-]+"
+)
+TWO_THINGS = re.compile(
+    r"(?i)([^\W_][\w'-]*),? (?:and|or|nor) (?:the |a |an |your |our |any )?([^\W_][\w'-]*)"
+)
 FOR_GOOD_AND_ALL = re.compile(
     r"(?i)\b(?:always|never|ever|every(?:thing|where|one)?|any(?:thing|where|one)?|from now on|in future|whenever)\b"
+)
+AN_ERRAND = re.compile(  # "Call Ben" may be for today or for good, so their own words are shown, not "always"
+    r"(?i)^\W*(?:(?:ok(?:ay)?|right|hey|hi|please|pls|can you|could you|would you|will you|let'?s|now|so|and|then|also|"
+    r"just|yes|go ahead and|i want you to|i'd like you to|i need you to)\b\W*){0,4}"
+    r"(?:call|phone|ring|text|book|order|buy|"
+    r"print|pay|wash|clean|water|fetch|collect|pick up|invite|remind|cancel|schedule|arrange|organi[sz]e|scan|upload|"
+    r"download|install|copy|forward|email|mail|message|bill|pack|ship|deliver|return|clear|empty|fill|lock|sweep|paint|"
+    r"repair|bring|hang|carry|sign|stamp|file|feed|walk)\b"
 )
 SAYS_ONLY = re.compile(
     r"(?i)\b(?:only|just|nothing (?:but|else)|no other|alone|sole|solely|exclusively|at most|max(?:imum)?|"
     r"never|no|not|nowhere)\b"
+)
+ONLY_IN_OTHER_WORDS = re.compile(
+    r"(?i)\bjust (?=(?!(?:like|as|in case|before|after|because|so|to|a (?:bit|little|note))\b)\w)|"
+    r"\b(?:nothing|nobody|no one|nowhere) else\b|\bnothing but\b|\b(?:exclusively|solely)\b|"
+    r"\b(?:on|for|by|to|with) [\w'-]+ alone\b"
 )
 STAYS_UNSETTLED = re.compile(
     UNSETTLED.pattern + r"|\b(?:consider|idea|floated|may|could|undecided|open|unsure|thought)\w*\b|"
@@ -3201,6 +4528,8 @@ def brought_up_to_date(text, quote, asked, before, about=""):
     every word of it was said somewhere isn't enough: "send the list to Green's" may never come from "send the list
     out" and "Green's do our eggs".
     """
+    if not before:
+        return False
     subject = set(terms(re.sub(r"[.\-_]", " ", about)))
     holds = lambda x: NOT_AN_AMOUNT.sub(" ", without_what_was(x)[0])
     weigh = lambda x: (about_words(x) - subject, things_in(x))
@@ -3258,7 +4587,7 @@ def brought_up_to_date(text, quote, asked, before, about=""):
     w = Wording(" ".join(mine_now), quote, asked)
     if not new or any(missing(a, b) for a, b in zip(said, things_in(text))):
         return False  # it leaves out something they say now
-    return not (w.turned_round() or w.ruled_out() or any(map(w.left_out, w.use)))
+    return not (w.turned_round() or w.ruled_out() or w.swapped() or any(map(w.left_out, w.use)))
 
 
 def says_again(s, new):
@@ -3347,7 +4676,10 @@ def places_of_values(x, values):
     """Where in a statement these amounts, times and days stand, each as one of the sets `things_in` gives."""
     want = set().union(*values) if values else set()
     every = lambda t: {v for kind in things_in(t)[:2] for ways in kind for v in ways}
-    pieces = [m.span() for m in re.finditer(DATES.pattern + r"|[$\u00a3\u20ac]?\d+(?:[.,:]\d+)*\w*%?|[^\s,;:()]+", x)]
+    pieces = [
+        m.span()
+        for m in re.finditer(DATES.pattern + r"|[$\u00a3\u20ac]?\d+(?:[.,:]\d+)*\w*%?|[^\s,;:()]+", x)
+    ]
     return [(a, b) for a, b in pieces if every(x[a:b]) & want]
 
 
@@ -3390,11 +4722,7 @@ def places_over(x, said, meant="", about=""):
         if not gone or not fresh:
             continue
         if len(gone) > len(fresh):  # three prices, and one new one: the one it is beside the same words
-            near = [
-                (a, b)
-                for a, b in pieces
-                if about_words(x[a:b]) & about_words(told) - subject
-            ]
+            near = [(a, b) for a, b in pieces if about_words(x[a:b]) & about_words(told) - subject]
             here = [v for a, b in near for v in gone if places_of_values(x[a:b], [v])]
             gone = here if 0 < len(here) <= len(fresh) else []
             open_ = open_ or not gone
@@ -3415,7 +4743,10 @@ def places_over(x, said, meant="", about=""):
         return None  # one thing, said another way: "cancel up to 48 hours before", and now the limit is 24
     if out:
         whole = [
-            next((p for p in pieces if p[0] <= a and b <= p[1] and speaks_for(x[slice(*p)], x[a:b], told)), (a, b))
+            next(
+                (p for p in pieces if p[0] <= a and b <= p[1] and speaks_for(x[slice(*p)], x[a:b], told)),
+                (a, b),
+            )
             for a, b in out + the_same_time(x, out)
         ]
         return sorted(set(whole))
@@ -3552,6 +4883,7 @@ class Reading:
     def __init__(self, mem):
         self.mem = mem
         self.was = {}  # what was there last time: {note: [time and size, what it says]}
+        self.before = {}  # the same, also when another version of this program looked
         self.new = {}  # the same, for what is there now
         self.changed = False
         self.todo = []  # files to open
@@ -3569,6 +4901,8 @@ class Reading:
     def run(self):
         """{note: what it says}, the same by file, and whether anything is different from the last time."""
         self.last_time()
+        if self.before and not self.was and not DRY:
+            self.give_names_back()
         began = time.time()
         self.look(long_path(self.mem.dir))
         self.took = time.time() - began
@@ -3585,7 +4919,8 @@ class Reading:
         old = read_json(os.path.join(self.mem.cache, "index.json"), {})
         if not old and self.mem.id:
             old = self.where_it_was()
-        self.was = old.get("files", {}) if old.get("v") == VERSION else {}
+        self.before = old.get("files", {})
+        self.was = self.before if old.get("v") == VERSION and not AT_THEIR_WORD else {}
         self.past = read_json(os.path.join(self.mem.cache, "folders.json"), {}) if self.was else {}
         self.now = time.time()
         took, since = self.past.get("took", 0), self.now - self.past.get("full", 0)
@@ -3599,20 +4934,21 @@ class Reading:
 
     def where_it_was(self):
         """The project's folder was renamed or moved: start from what was worked out where it was."""
-        found = glob.glob(os.path.join(glob.escape(HOME), "cache", self.mem.id + "-*", "index.json"))
+        any_of_them = os.path.join(glob.escape(HOME), "cache", self.mem.id + "-*")
+        found = glob.glob(os.path.join(any_of_them, "index.json"))
+        found = found or glob.glob(os.path.join(any_of_them, "copy.jsonl"))
         if not found:
             return {}
-        p = max(found, key=changed_at)
-        old = read_json(p, {})
-        copy = os.path.join(os.path.dirname(p), "copy.jsonl")
-        mine = os.path.join(self.mem.cache, "copy.jsonl")
-        try:
-            if old.get("v") == VERSION and not DRY and os.path.isfile(copy) and not os.path.exists(mine):
-                os.makedirs(self.mem.cache, exist_ok=True)
-                shutil.copyfile(copy, mine)
-        except OSError:
-            pass
-        return old
+        was = os.path.dirname(max(found, key=changed_at))
+        for name in ("copy.jsonl", "missing.json", "asked-whose"):
+            there, here = os.path.join(was, name), os.path.join(self.mem.cache, name)
+            try:
+                if not DRY and os.path.isfile(there) and not os.path.exists(here):
+                    os.makedirs(self.mem.cache, exist_ok=True)
+                    shutil.copyfile(there, here)
+            except OSError:
+                pass
+        return read_json(os.path.join(was, "index.json"), {})
 
     def look(self, path, about="", folder=""):
         """What is in the notes folder, or in one subject's folder in there."""
@@ -3731,9 +5067,10 @@ class Reading:
         n["tomb"] = content_mark(raw)
         n["at"] = min(n["at"], int(mark[0] / 1e9) + 172800)
         n["file"] = file
-        if n["edited"] and rel in self.was:
+        was = self.before.get(rel, [0, {}])[1]
+        if n["edited"] and was:
             # changed by a search and replace, or by hand: what it said is kept
-            n["was"] = self.was[rel][1].get("was") or self.was[rel][1]["text"] or ""
+            n["was"] = was.get("was") or was.get("tomb") != n["tomb"] and was.get("text") or ""
         self.new[rel] = [mark, n]
         self.changed = True
         self.fresh.append((n["tomb"], json.dumps([file, raw], ensure_ascii=False)))
@@ -3767,24 +5104,60 @@ class Reading:
         # a second copy of every note, on this computer only, for the day the folder is cleaned out by mistake
         try:
             os.makedirs(self.mem.cache, exist_ok=True)
-            copy = long_path(os.path.join(self.mem.cache, "copy.jsonl"))
-            with open(copy, "a" if self.was or self.unread else "w", encoding="utf-8", newline="\n") as f:
+            copy = os.path.join(self.mem.cache, "copy.jsonl")
+            anew = not self.was and not self.unread  # by a new version of this program
+            if anew:
+                fresh = list(dict.fromkeys(self.still_wanted(copy) + fresh))
+            with open(long_path(copy), "w" if anew else "a", encoding="utf-8", newline="\n") as f:
                 f.write("\n".join(fresh) + "\n")
         except OSError:
             pass
+
+    def still_wanted(self, copy):
+        """Out of the second copy: notes that went missing and can be brought back, and what one said before its file
+        was changed."""
+        files = {n["file"] for _, n in self.new.values()}
+        files |= {n.get("file") for r, (_, n) in self.before.items() if r not in self.new}
+        files |= {x[2] for x in went_missing(self.mem)}
+        lines = [(l, second_copy_line(l)) for l in (read_text(copy, 400000000) or "").split("\n") if l]
+        return [l for l, (f, raw) in lines if f in files and content_mark(raw) not in self.dead]
+
+    def give_names_back(self):
+        """Until 6.1.2, a note of the owner's that somebody looked at in a shell just after its file had come here was
+        taken for one an agent had put there, and was filed again as the agent's. It is theirs again."""
+        gone = {x[2]: x for x in went_missing(self.mem, True)}
+        for l in (
+            (read_text(os.path.join(self.mem.cache, "copy.jsonl"), 400000000) or "").split("\n")
+            if gone
+            else ()
+        ):
+            f, raw = second_copy_line(l)
+            if f not in gone or not has_its_seal(raw):
+                continue
+            nid, when, _ = gone[f]
+            n = parse_note(raw, nid, nid.split("/")[0])
+            on = {r: m for r, (_, m) in self.before.items() if m["about"] == n["about"]}
+            last = max(on, key=version_number, default="")
+            if n["said"] not in ("owner", "reported") or not last or abs(on[last]["at"] - when) > 60:
+                continue
+            if (on[last]["said"], on[last]["text"]) == ("agent", n["text"]):
+                if write_over(os.path.join(self.mem.dir, *f.split("/")), raw):
+                    delete(self.mem.path_of(on[last]))
+                    del self.before[last]
+                    self.mem.not_missing(n)
 
     def note_what_went(self):
         """Notes that were here and aren't any more. Forgotten somewhere else: this computer forgets them too. Not
         forgotten: they can be brought back."""
         have = set(self.new) | {t[1] for t in self.todo}
-        went = {r: self.was[r][1] for r in self.was if r not in have}
+        went = {r: self.before[r][1] for r in self.before if r not in have}
         self.erased = [dict(n, id=r) for r, n in went.items() if n.get("tomb") in self.dead]
         alive = {n.get("tomb") for _, n in self.new.values()} | self.dead
         lost = [r for r, n in went.items() if n.get("tomb") not in alive]
         if lost:
             p = os.path.join(self.mem.cache, "missing.json")
             now = time.time()
-            write_json(p, (read_json(p, []) + [[r, now, self.was[r][1]["file"]] for r in lost])[-20000:])
+            write_json(p, (read_json(p, []) + [[r, now, went[r]["file"]] for r in lost])[-20000:])
 
     def by_name(self):
         """Each note under its own name. A sync copy ("03-k3fa (1)", "03-k3fa-LAPTOP", "nova.price (1)/03-k3fa")
@@ -3995,14 +5368,14 @@ class Memory:
     def current_on(self, about):
         return [n for n in self.current if n["about"] == about]
 
-    def subject_named(self, name):
+    def subject_named(self, name, more=()):
         """The subject an agent means: its name, one of its files, or the path of one. Nothing that isn't
-        already in the memory.
+        already in the memory, or in `more`.
         """
         s = tidy(name).strip().strip("\"'`").replace("\\", "/")
         s = re.sub(r"\.md$", "", s.split(".bimri/notes/")[-1]).strip("/")
         s = re.sub(r"/\d+-[a-z0-9]{3,5}$", "", s)
-        have = {n["about"] for n in self.all.values()}
+        have = {n["about"] for n in self.all.values()} | set(more)
         return s if s in have else clean_subject(s) if clean_subject(s) in have else ""
 
     def versions(self, about):
@@ -4066,10 +5439,15 @@ class Memory:
 
     def forget(self, name, typed="", older=False, chat=""):
         """Really gone: every version of it, wherever this memory keeps it. Then say what else still holds it."""
-        about = self.subject_named(name)
+        lost = self.only_in_the_second_copy()
+        about = self.subject_named(name, {n["about"] for n in lost})
         notes = self.versions(about) if about else []
+        lost = [n for n in lost if n["about"] == about]
         if older:
+            last = version_number(notes[-1]["id"]) if notes else 0
+            lost = [n for n in lost if n["id"] not in self.all and version_number(n["id"]) < last]
             notes = [n for n in notes if n["id"] in self.gone]
+        notes = lost + notes
         if not notes:
             return (
                 'Nothing is kept under that name, so nothing was erased. `%s find "<words>"` shows what there '
@@ -4083,15 +5461,42 @@ class Memory:
             )
         return Forgetting(self, about, notes, older, chat).run()
 
+    def only_in_the_second_copy(self):
+        """Notes whose words stand nowhere else: the file is gone, or it says something else now."""
+        here = {n["tomb"] for n in self.all.values()}
+        back = {x[2] for x in went_missing(self)}
+        out = {}
+        for l in (read_text(os.path.join(self.cache, "copy.jsonl"), 400000000) or "").split("\n"):
+            f, raw = second_copy_line(l)
+            mark, nid = content_mark(raw), re.sub(r"\.md$", "", f)
+            if not f or mark in here:
+                continue
+            if nid in self.all or not os.path.exists(long_path(os.path.join(self.dir, *f.split("/")))):
+                out[mark] = dict(parse_note(raw, nid, f.split("/")[0]), file=f, tomb=mark, back=f in back)
+        return sorted(out.values(), key=lambda n: (version_number(n["id"]), n["at"]))
+
+    def where_it_is(self, n):
+        """Said of one that only the second copy has."""
+        if n["id"] in self.all:
+            return (
+                "the second copy has this, which %s said before its file was changed by hand (save the subject again "
+                "without it, then `forget %s --older`)" % (n["id"], n["about"])
+            )
+        can = ["`bring-back` puts it back"] if n["back"] else []
+        if not any(x["about"] == n["about"] for x in self.all.values()):
+            can.append("`forget %s` erases it" % n["about"])
+        return "the second copy has this, because its file has gone" + (
+            " (%s)" % ", ".join(can) if can else ""
+        )
+
     def bring_back(self):
         """Put back the notes whose files went missing in the last month without being forgotten."""
-        want = {
-            x[2]: x[0]
-            for x in read_json(os.path.join(self.cache, "missing.json"), [])
-            if len(x) > 2 and x[0] not in self.all and time.time() - x[1] < 30 * 86400
-        }
+        back, theirs, gone = what_went(self)
+        want = {x[2] for x in went_missing(self) if x[0] in back}
         got = {}
-        for l in (read_text(os.path.join(self.cache, "copy.jsonl"), 400000000) or "").split("\n"):
+        for l in (
+            (read_text(os.path.join(self.cache, "copy.jsonl"), 400000000) or "").split("\n") if want else ()
+        ):
             f, raw = second_copy_line(l)
             if f in want:
                 got[f] = raw
@@ -4099,18 +5504,24 @@ class Memory:
             p = os.path.join(self.dir, *f.split("/"))
             if not os.path.exists(long_path(p)):
                 write_over(p, raw)
-        write_over(os.path.join(self.cache, "missing.json"), "[]")
+        left = [x for x in went_missing(self, True) if x[0] not in self.all and x[2] not in got]
+        write_json(os.path.join(self.cache, "missing.json"), left)
         write_pages(self.root)
-        return (
-            "%d note files are back in %s.%s"
-            % (
-                len(got),
-                self.dir,
-                " %d couldn't be found." % (len(want) - len(got)) if len(want) > len(got) else "",
-            )
-            if want
-            else "Nothing is missing. There are %d notes here." % len(self.live)
+        rest = len(theirs) + len(gone)
+        if not got and not rest:
+            return "Nothing is missing. There are %d notes here." % len(self.live)
+        return "%d note files are back in %s.%s" % (
+            len(got),
+            self.dir,
+            " There's no copy left of %d more: `%s health` names them." % (rest, engine_command())
+            if rest
+            else "",
         )
+
+    def not_missing(self, n):
+        """This program took the note out itself, so nobody is told that it's gone, and it can't be brought back."""
+        p = os.path.join(self.cache, "missing.json")
+        write_json(p, [x for x in read_json(p, []) if x[0] != n["id"]])
 
 
 class Forgetting:
@@ -4123,6 +5534,7 @@ class Forgetting:
         "hooks",
         "filed",
         "used.json",
+        "asked-whose",
     )  # in the cache; the rest is worked out
 
     def __init__(self, mem, about, notes, older, chat):
@@ -4199,8 +5611,10 @@ class Forgetting:
                     delete(f)
             p = os.path.join(d, "missing.json")
             missing = read_json(p, [])
-            if missing and not self.older:
-                write_json(p, [x for x in missing if x[0].split("/")[0] != self.about])
+            here = {n["id"] for n in self.notes}
+            left = [x for x in missing if x[0] not in here and (self.older or not self.is_it(x[0]))]
+            if left != missing:
+                write_json(p, left)
             p = os.path.join(d, "copy.jsonl")
             lines = (read_text(p, 400000000) or "").split("\n") if os.path.isfile(p) else []
             if any(lines):
@@ -4241,8 +5655,8 @@ class Forgetting:
         )
 
     def answer(self, first, left, marked):
-        n = len(self.notes) - len(left)
-        plural = "" if len(self.notes) == 1 else "s"
+        n = len({x["id"] for x in self.notes}) - len(left)
+        plural = "" if n == 1 else "s"
         out = ["Forgotten: %d version%s of %s erased. It said: %s" % (n, plural, self.about, first)]
         if left or not marked:
             out.append("Something is holding part of it open. Run this again in a moment.")
@@ -4313,6 +5727,7 @@ class Saving:
         at=None,
         helper=False,
         asked="",
+        question="",
         whole=False,
     ):
         self.mem = mem
@@ -4333,19 +5748,25 @@ class Saving:
         self.at = at  # when a note that waited was written
         self.helper = helper
         self.known_question = asked
+        self.told_question = tidy(question).strip()  # what the agent says they were answering
         self.whole_entry = whole  # an old save command of version 5 gives all there is to say on the subject
         self.said = "outside" if outside else "agent"
         self.now = int(at or time.time())
         self.spoke = 0  # when they typed it
         self.wording = ""  # the agent's version, where it isn't the same as their words
         self.asked = ""  # the question a short reply was a reply to
+        self.about_a_note = (
+            False  # "yes, put that in", said to "shall I remember this?", is about no piece in hand
+        )
         self.no_rule = rule is False
         self.meant = ""  # the agent's version, where something else is what gets saved
         self.more = []  # what the agent has to know about how it was taken
         self.here = []  # what stands on this subject now
         self.looked = False  # it says itself what is over, or that nothing is
         self.named = set()  # the notes it says it changes or replaces
-        self.pointed_at = set()  # those of them it names by their file or in their own words, so it has seen them
+        self.pointed_at = (
+            set()
+        )  # those of them it names by their file or in their own words, so it has seen them
         self.entirely = set()  # those of them that are over as a whole
         self.words = defaultdict(list)  # the words that are over: {note: [(number of the statement, words)]}
         self.others = []  # notes on another subject that it names
@@ -4450,7 +5871,7 @@ class Saving:
 
     def whose_word(self):
         """Their words can only be words they typed, and the note has to say what those words say."""
-        if self.helper and (self.owner or self.rule):
+        if self.helper and (self.owner or self.rule) and not self.left_by_another():
             self.more.append(
                 "Another agent started you, so this is kept as an agent's note. Hand it back to the "
                 "agent that started you, with the owner's exact words: only the chat they typed in "
@@ -4462,9 +5883,15 @@ class Saving:
         new = self.said_anew()
         ok, self.spoke, self.log = find_typed(self.mem, new, self.chat, self.log)
         self.asked = self.known_question
-        if not self.asked and ok is True and is_answer(new):
-            self.asked = question_answered(self.log, new)
+        by_the_agent = False
+        if not self.asked and ok is not False and is_answer(new):
+            self.asked = question_answered(self.log, new, self.text) if ok is True else ""
+            if not self.asked and self.told_question:  # some apps show nobody what the agent said
+                put = put_to_them([self.told_question])
+                self.asked, by_the_agent = "\n\n".join(put[::-1]) or self.told_question, True
         fit, why = check_wording(self.text, self.owner, self.asked)
+        if self.asked and is_answer(self.owner):
+            self.about_a_note = asked_about(self.asked, self.text)[1] in ("note", "over")
         if fit != "yes" and new != self.owner:
             self.owner = new
             again, because = check_wording(self.text, new, self.asked)
@@ -4484,14 +5911,19 @@ class Saving:
         if no:
             self.more.append(no)
             return
-        self.said = "owner" if ok else "reported"
-        if not ok:
+        self.said = "owner" if ok and not by_the_agent else "reported"
+        if self.said == "reported":
             self.more.append(
-                "This app can't show what the owner typed, so it is marked as reported. What "
-                "they typed elsewhere stays in view beside it."
+                "This app can't show what %s, so it is marked as reported. What they typed elsewhere stays in view "
+                "beside it." % ("they were answering" if ok else "the owner typed")
             )
         if fit != "yes":
             self.keep_their_words(fit, why)
+
+    def left_by_another(self):
+        """Did a chat that no hook saw leave this, and a helper of another one happen to be the first to run?"""
+        ok, _, log = find_typed(self.mem, self.owner) if self.owner else (None, 0, "")
+        return ok is True and bool(log)
 
     def said_anew(self):
         """What they typed, without the lines a note on this has as their words already. Some agents quote the old
@@ -4532,9 +5964,9 @@ class Saving:
         return again, because
 
     def is_their_line_with_a_new_value(self):
-        """"It depends on the job, but never under 800", when they said "make my minimum 800" and what stands is the same
-        line with 500 in it. Their words alone don't say "never under", and the agent's version isn't theirs: it goes
-        behind them."""
+        """ "It depends on the job, but never under 800", when they said "make my minimum 800" and what stands is the
+        same line with 500 in it. Their words alone don't say "never under", and the agent's version isn't theirs: it
+        goes behind them."""
         theirs = [n for n in self.here if n["said"] in ("owner", "reported")]
         before = [(n, i, x) for n in theirs for i, x in standing_statements(n)]
         said = things_in(self.owner)
@@ -4577,6 +6009,12 @@ class Saving:
             )
         if ok == "question":
             return "They typed that as a question, so this is kept as your note."
+        if fit == "unsaid" and not self.asked and answer_to(self.owner):
+            return (
+                "They only answered you there, and nothing here shows what you had asked, so it is kept as your note. "
+                "To keep it as theirs, save it again with your question beside their words, letter for letter: "
+                "`question: ...`."
+            )
         if fit == "unsaid":
             return (
                 "Their words don't say this, so it is kept as your note: %s. To keep it as "
@@ -4586,6 +6024,8 @@ class Saving:
         if (
             fit != "yes"
             and is_one_off(self.owner)
+            and not (self.asked and only_answers(self.owner))  # "the second one"
+            and not self.about_a_note
             and not any(n["said"] in ("owner", "reported") for n in self.here)
         ):
             return (
@@ -4604,6 +6044,9 @@ class Saving:
         self.wording = ("adds: " if fit == "loose" else "differs: ") + re.sub(r"\s+", " ", self.text)[:600]
         self.meant = self.meant or self.text
         self.text = in_sentences(self.owner)
+        short = self.asked and only_answers(self.owner)
+        if short:
+            self.text = answer_in_full(self.owner, self.asked)
         if fit == "loose":
             self.more.append(
                 "Kept in their own words, with yours after them as an agent's wording, because %s. That's fine as "
@@ -4611,8 +6054,13 @@ class Saving:
             )
         else:
             self.more.append(
-                "Kept in their own words, because %s. Yours isn't shown. If yours is right, quote every part of "
-                "what they typed that says it, and save it again." % why
+                "Kept in their own words, because %s. Yours isn't shown. If yours is right, %s."
+                % (
+                    why,
+                    "save it again in the very words you asked them"
+                    if short
+                    else "quote every part of what they typed that says it, and save it again",
+                )
             )
 
     def hide_secrets(self):
@@ -4637,14 +6085,23 @@ class Saving:
             self.rule = False
             if not self.more:
                 self.more.append("Only the owner's own words make a rule, so it is saved as a note.")
-        once = ONE_OCCASION.search(self.owner)
-        if self.rule and once and not FOR_GOOD.search(self.owner):
+        said = self.owner
+        if self.asked and only_answers(said) and answer_to(said) == "yes":
+            said += "\n" + asked_about(self.asked, self.text)[0]  # "Shall I copy Ben in on this one?"
+        once = ONE_OCCASION.search(said)
+        if self.rule and once and not FOR_GOOD.search(said):
             self.rule = False
             self.more.append(
                 'They said that about one occasion ("%s"), so it is kept as a note, not as a rule.'
                 % once.group(0)
             )
-        elif self.said == "owner" and is_one_off(self.owner) and (self.rule or self.never):
+        elif (
+            self.said == "owner"
+            and is_one_off(self.owner)
+            and not (self.asked and only_answers(self.owner))
+            and not self.about_a_note
+            and (self.rule or self.never)
+        ):
             self.rule = False
             self.never = []
             self.more.append(
@@ -4666,7 +6123,9 @@ class Saving:
                 "If they asked for it, save it again with what they typed on a line starting with >."
             )
         elif self.rule:
-            self.more.append("A rule holds every time, so it isn't on the list of what waits for one thing to happen.")
+            self.more.append(
+                "A rule holds every time, so it isn't on the list of what waits for one thing to happen."
+            )
         else:
             self.waits = w[:WAITS_SIZE].rstrip()
             self.rule = self.fact = False
@@ -4832,7 +6291,9 @@ class Saving:
         if n["spoke"] <= self.spoke or n["spoke"] > self.now + 120:
             return False
         said = self.with_these_words()
-        return not (said and said[0]["id"] == n["id"])  # it was made from these words, and some that came later
+        return not (
+            said and said[0]["id"] == n["id"]
+        )  # it was made from these words, and some that came later
 
     def with_these_words(self):
         """The notes on this subject, oldest first, that were made from the very words quoted here."""
@@ -4850,7 +6311,9 @@ class Saving:
         them again has missed that. The chat that ended them may put them back, and so may one that has been told and
         says with `replaces: nothing` that both hold."""
         st = chat_state(self.chat)
-        both = self.looked and not self.named and self.later["id"] in st.get("given", []) + st.get("found", [])
+        both = (
+            self.looked and not self.named and self.later["id"] in st.get("given", []) + st.get("found", [])
+        )
         had = self.with_these_words()
         if not had or both or self.later["chat"] == self.chat:
             return []
@@ -4916,9 +6379,13 @@ class Saving:
         told = set(chat_state(self.chat).get("stood", []))
         said = self.text + "\n" + self.owner
         plain = struck_statements(n, self.text, self.about)  # over whatever the agent calls it
-        plain |= {i for i, x in s.items() if nothing_left(strike_out(x, parts_over(x, self.text, self.about)), n)}
+        plain |= {
+            i for i, x in s.items() if nothing_left(strike_out(x, parts_over(x, self.text, self.about)), n)
+        }
         answered = {i for i in over if single_answers(s[i]) & single_answers(said)}
-        whole = over | {i for i, at in places.items() if nothing_left(strike_out(s[i], [s[i][a:b] for a, b in at]), n)}
+        whole = over | {
+            i for i, at in places.items() if nothing_left(strike_out(s[i], [s[i][a:b] for a, b in at]), n)
+        }
         keep = {}
         for i in sorted(whole - plain):
             if "%s#%d" % (n["id"], i) in told or i - 1 in answered and LEANS_BACK.search(s[i]):
@@ -5071,9 +6538,7 @@ class Saving:
             return
         s = statements(self.text)
         over = self.over_since(s)
-        hit = [
-            i for i, x in enumerate(s, 1) if i in over or plainly_over(x, self.later["text"], self.about)
-        ]
+        hit = [i for i, x in enumerate(s, 1) if i in over or plainly_over(x, self.later["text"], self.about)]
         if not hit:
             self.more.append(
                 "They typed those words on %s, and have said something newer on it since: %s"
@@ -5116,7 +6581,7 @@ class Saving:
             "starts": self.starts,
             "waits": self.waits,
             "over": "; ".join(over),
-            "asked": self.asked if self.said == "owner" else "",
+            "asked": self.asked[-700:] if self.theirs else "",
             "wording": self.wording,
             "from": self.source,
             "chat": self.chat,
@@ -5233,6 +6698,67 @@ class Saving:
         return say
 
 
+def went_missing(mem, ever=False):
+    """The notes whose files went away without being forgotten, in the last month or `ever`: [note, when, its file]."""
+    kept = read_json(os.path.join(mem.cache, "missing.json"), [])
+    return [x for x in kept if len(x) > 2 and (ever or lately(x[1]))]
+
+
+def lately(when):
+    return time.time() - when < 30 * 86400
+
+
+def what_went(mem):
+    """The same, in three lots. Those there is a copy of, which can be brought back. {it: the agent's note that says the
+    same}, where a version before 6.1.2 took the owner's name off it (`give_names_back`) and an update after that threw
+    the copy away: whose it was, only the owner can say. And those nothing is left of."""
+    back, theirs, gone, on = [], {}, [], {}
+    lost = [x for x in went_missing(mem, True) if x[0] not in mem.all]
+    if lost:
+        copy = read_text(os.path.join(mem.cache, "copy.jsonl"), 400000000) or ""
+        kept = {second_copy_line(l)[0] for l in copy.split("\n")}
+        for n in mem.all.values():
+            on.setdefault(n["about"], []).append(n)
+    for nid, when, file in lost:
+        since = [n for n in on.get(nid.split("/")[0], []) if n["at"] > when - 60]
+        at_once = [n["id"] for n in since if n["at"] <= when + 60]
+        if file in kept:
+            back += [nid] if lately(when) else []
+        elif at_once and all(n["said"] == "agent" for n in since):
+            theirs[nid] = min(at_once, key=version_number)
+        elif lately(when) and not since:
+            gone.append(nid)
+    if not lately(asked_whose(mem)[1]):
+        theirs = {}
+    return list(dict.fromkeys(back)), theirs, list(dict.fromkeys(gone))
+
+
+def asked_whose(mem):
+    """The chats whose agent was told to ask, and since when. After a month nobody is asked any more."""
+    kept = read_json(os.path.join(mem.cache, "asked-whose"), [])
+    return kept if len(kept) == 2 else [[], int(time.time())]
+
+
+def ask_once_more(chats):
+    """Three chats are enough. One counts when the owner wrote in it more than once, because a run that nobody watches
+    has one message, and nobody to ask."""
+    there = [c for c in chats if len(read_json(chat_file(c, ".words"), {}).get("typed", [])) > 1]
+    return len(there) < 3 and len(chats) < 10
+
+
+def ask_whose(theirs):
+    names = sorted(set(theirs))
+    more = " and %d more" % (len(names) - 8) if len(names) > 8 else ""
+    return MAYBE_THEIRS % (", ".join(names[:8]) + more, engine_command())
+
+
+MAYBE_THEIRS = (
+    "An older version of this memory took what the owner had said for an agent's own note when somebody opened its "
+    "file, and it may have done so here: %s. Whose it was can't be seen any more. When it suits them, go through "
+    "`%s review` together."
+)
+
+
 def second_copy_line(l):
     try:
         f, raw = json.loads(l)
@@ -5325,6 +6851,8 @@ def other_traces(mem, ns):
             ),
             " ".join((n["text"], n["quote"], n["wording"], n["asked"], n["src"], ", ".join(n["never"]))),
         )
+    for n in mem.only_in_the_second_copy():
+        look(mem.where_it_is(n), " ".join((n["text"], n["quote"], n["asked"])))
     for p in instruction_files(mem.root):
         look(os.path.relpath(p, mem.root), read_text(p))
     copies = [before_folder(mem.root)] + earlier_moves(mem)[1]
@@ -5416,9 +6944,12 @@ def mask_secrets(s):
 FLAG_LINE = re.compile(
     r"(?i)^(?:[-*\u2022] +)?\**(rule|fact|outside|done)\**: *\** *(yes|no|true|false)\**\.?$"
 )
-KIND_LINE = re.compile(r"(?i)^(?:[-*\u2022] +)?\**kind\**: *\** *(rule|fact|note)\**\.?$")  # as the tools have it
+KIND_LINE = re.compile(
+    r"(?i)^(?:[-*\u2022] +)?\**kind\**: *\** *(rule|fact|note)\**\.?$"
+)  # as the tools have it
 FIELD_LINE = re.compile(
-    r"^(?:[-*\u2022] +)?\**(until|starts|waits|never|from|replaces|about|subject|Until|Starts|Waits|Never|Replaces)\**: *\** *(\S.*)$"
+    r"^(?:[-*\u2022] +)?\**(until|starts|waits|never|from|replaces|about|subject|question|Until|Starts|Waits|Never|"
+    r"Replaces)\**: *\** *(\S.*)$"
 )
 
 
@@ -5447,6 +6978,7 @@ def read_dropped(raw):
         and m.group(2).lower() in ("yes", "true")
         for l in lines
     )
+    answers = any(l.strip()[:1] == ">" for l in lines)
     for l in lines:
         s = l.strip()
         f, p = FLAG_LINE.match(s), FIELD_LINE.match(s)
@@ -5471,6 +7003,7 @@ def read_dropped(raw):
             "Never": v[:1] in '"\u201c',
             "Replaces": bool(re.fullmatch(r"[\w./, -]+", v)),
             "from": outside,
+            "question": answers,
         }.get(k, bool(re.fullmatch(r"[\w.-]+", v))):
             p = None  # it only looks like one of those lines
         if f:
@@ -5711,6 +7244,7 @@ def file_taken(mem, taken, raw, name, chat, log, at, helper, left):
         chat=chat,
         log=log,
         at=at if time.time() - at > 120 else None,
+        question=meta.get("question", ""),
         page=False,
     )
     if r.get("held"):
@@ -5942,7 +7476,11 @@ def is_rule(n):
 
 def is_waiting(n):
     """For something to happen, on the owner's own word."""
-    return bool(n.get("waits")) and n["said"] in ("owner", "reported") and n["kind"] not in ("rule", "fact", "done")
+    return (
+        bool(n.get("waits"))
+        and n["said"] in ("owner", "reported")
+        and n["kind"] not in ("rule", "fact", "done")
+    )
 
 
 def in_one_line(n, size):
@@ -6148,19 +7686,22 @@ class PageBuilder:
         w, _ = self.fill(waiting[:WAITING_MOST], 400 * WAITING_MOST)
         o, _ = self.fill(in_order(rest, self.newest), notes + spare // 4 + over)
         out_of_room = all_rules[len(r) :]
-        first = ["# Memory: %d note%s" % (self.count, "" if self.count == 1 else "s")]
+        apart = self.kept_apart()
+        first = apart + ["# Memory: %d note%s" % (self.count, "" if self.count == 1 else "s")]
         example = (r or o or f)[0][0]["id"] if r or o or f else "pricing/01-abc"
         # the same page whoever writes it: where a product brought the memory along, nobody takes it out like this
-        way_out = self.command != COWORK_COMMAND and not os.path.isfile(os.path.join(self.mem.store, "kept-by"))
+        way_out = self.command != COWORK_COMMAND and not os.path.isfile(
+            os.path.join(self.mem.store, "kept-by")
+        )
         first.append(
             page_intro_for_tools(example) if self.tools else page_intro(example, self.command, way_out)
         )
-        first += self.patterns()
+        first += self.folders_apart() + self.patterns()
         if r:
             first += ["", "## " + HEAD_RULES] + self.grouped(r)
         if out_of_room:
             first += ["", self.name_rules(out_of_room, names_room - 480)]
-        second = ["# Memory, second page: what stays true, and what's going on"]
+        second = apart + ["# Memory, second page: what stays true, and what's going on"]
         if f:
             f.sort(key=lambda x: (x[0]["about"], x[0]["id"]))
             second += ["", "## " + HEAD_FACTS] + [line for _, line in f]
@@ -6267,6 +7808,28 @@ class PageBuilder:
             + names_only(self.mem, subjects, room, self.used)
             + told
         )
+
+    def kept_apart(self):
+        """Inside another folder with a memory both pages say whom they are for. Cowork doesn't see that folder, and leaves
+        the line as it is."""
+        apart = ONLY_IN_HERE in (read_text(self.mem.page) or "") if INSIDE else memory_above(self.mem.root)
+        return [ONLY_IN_HERE] if apart else []
+
+    def folders_apart(self):
+        """The folders in here that have a memory of their own. An agent that is asked about them would go and look."""
+        if INSIDE:  # it knows of no other folder there
+            lines = (read_text(self.mem.page) or "").split("\n")
+            return [x for x in lines if x.startswith(FOLDERS_APART[:60])][:1]
+        root = self.mem.root
+        here = [p for p in known_projects().values() if p and is_inside(p, root) and not same_place(p, root)]
+        apart = sorted(
+            (os.path.relpath(p, root) if p.startswith(root + os.sep) else path_in(p, root)).replace("\\", "/")
+            for p in here
+            if os.path.isdir(os.path.join(p, ".bimri"))
+        )
+        names = ", ".join("`%s`" % x for x in apart[:40])
+        more = " and %d more" % (len(apart) - 40) if len(apart) > 40 else ""
+        return [FOLDERS_APART % (names + more)] if apart else []
 
     def sign(self, page):
         """The number on the first line shows whether anybody has touched the rest."""
@@ -6426,7 +7989,9 @@ def on_start(mem, ev):
             out, more["squeezed"] = lines + ("\n\n" + out if out else ""), False
     if app or ev.get("transcript_path"):
         more.update(app=app or "claude", log=ev.get("transcript_path") if app == "antigravity" else "")
-    more["folder"] = chat_state(chat).get("folder") or in_its_project(str(ev.get("cwd") or ""))  # where it was opened
+    more["folder"] = chat_state(chat).get("folder") or in_its_project(
+        str(ev.get("cwd") or "")
+    )  # where it was opened
     remember_given(mem, chat, [], page=sorted(page), paged=int(time.time()), **more)
     for p in glob.glob(os.path.join(glob.escape(HOME), "chats", "*")):
         try:
@@ -6434,7 +7999,11 @@ def on_start(mem, ev):
                 os.unlink(p)
         except OSError:
             pass
-    miss = missing_notes(mem)
+    miss, theirs, _ = what_went(mem)
+    chats, since = asked_whose(mem)
+    if theirs and chat not in chats and ask_once_more(chats) and not is_scripted_run():
+        write_json(os.path.join(mem.cache, "asked-whose"), [chats + [chat], since])
+        out = ask_whose(theirs.values()) + ("\n\n" + out if out else "")
     if len(miss) >= max(3, len(mem.live) // 10):
         out = (
             "%d of this project's note files are gone, and nobody asked for them to be forgotten. "
@@ -6515,7 +8084,12 @@ Write out only the ones you've changed or added, each one whole. Then, under "Th
 
 # With months to look at, and nothing it already understands in front of it: whoever is shown the answers first will
 # find the answers.
-NOTHING_IN_FRONT = ("You may also get ", "If what you already understand ", "Some replies say ", "Where they've agreed ")
+NOTHING_IN_FRONT = (
+    "You may also get ",
+    "If what you already understand ",
+    "Some replies say ",
+    "Where they've agreed ",
+)
 
 BRING_TOGETHER = """You've just read months of replies with nothing in front of you and written down what you saw. Now here's what you already understood. Bring the two together.
 
@@ -6537,14 +8111,18 @@ def look_back_prompt(wide=False):
         "Write up to five, the ones that would have saved the most. Fewer is fine.",
         out,
     )
-    return re.sub(r"Write out only the ones you've changed.*?one to a line\.", "Write all of them out, each one whole.", out)
+    return re.sub(
+        r"Write out only the ones you've changed.*?one to a line\.",
+        "Write all of them out, each one whole.",
+        out,
+    )
 
 
 JOB_STARTS = (
     'BIMRI, from looking back over how the two of you have been getting on. In each one, "you" is them and "I" is you. '
     "Use whichever fits what you're about to do, and leave the rest. They're in order, the one that matters most "
     "first. Where two pull apart, the one higher up wins. The first moves are only my way of putting it right. If "
-    'one would cost them what\'s after "Keep", drop the move and hold on to the sentence. They lean, they don\'t rule: '
+    "one would cost them what's after \"Keep\", drop the move and hold on to the sentence. They lean, they don't rule: "
     "what they say now comes first. Put them to use, don't recite them: they can read them any time. If you brief a "
     "helper, pass on the ones that matter."
 )
@@ -6562,9 +8140,7 @@ SAY_IT_ONCE = (
     "said doesn't already answer it. When you've said it: `%s patterns said %d`. If they answer it: `%s patterns yes %d "
     '"<their words>"`, or no.'
 )
-NO_NEW_RULE = (
-    "Talk about what you do, never about what they're like. If one of these explains it, don't save a new rule."
-)
+NO_NEW_RULE = "Talk about what you do, never about what they're like. If one of these explains it, don't save a new rule."
 IT_IS_A_BRIEF = "This message is a brief from another agent, so it means exactly what it says."
 FROM_ANOTHER_AGENT = re.compile(
     r"(?i)\A\W*(?:another (?:claude|codex|agent)\b.{0,20}\bsession|background \(from the session|<cross-session)"
@@ -6585,9 +8161,11 @@ TELL_THEM_ONCE = (
     "own words, tell them: %s. %s"
 )
 HOW_IT_STOPS = "`%s patterns off` switches it off everywhere, `patterns off here` for this project."
-HOW_IT_STOPS_TOOLS = "`how_we_work` with what: off switches it off everywhere, with what: off here for this folder alone."
+HOW_IT_STOPS_TOOLS = (
+    "`how_we_work` with what: off switches it off everywhere, with what: off here for this folder alone."
+)
 READ_BACK_OFFER = (
-    "There are %d earlier chats of this folder on this computer. Offer the owner this, once: \"Want me to read back over "
+    'There are %d earlier chats of this folder on this computer. Offer the owner this, once: "Want me to read back over '
     "our chats first, and tell you what I've noticed about how we work?\" If they say yes, run `%s lookback first` and "
     "do what it says."
 )
@@ -6622,7 +8200,8 @@ UNHAPPY = re.compile(
     r"i (?:asked|said|told)|supposed to|put (?:it|that|them|those) back|never asked|stop)\b"
 )
 TURNED = re.compile(
-    UNHAPPY.pattern + r"|(?i:\b(?:not (?:a|my|a big) (?:fan|favou?rite)|won'?t (?:be )?us(?:e|ing)|never us(?:e|ing)|drop(?:ped|ping)?|scrap(?:ped)?|"
+    UNHAPPY.pattern
+    + r"|(?i:\b(?:not (?:a|my|a big) (?:fan|favou?rite)|won'?t (?:be )?us(?:e|ing)|never us(?:e|ing)|drop(?:ped|ping)?|scrap(?:ped)?|"
     r"(?:wasn'?t|isn'?t|not) (?:\w+ )?(?:happy|good|right)|regret\w*|take (?:it|that) (?:off|down))\b)"
 )
 BEFORE_THE_LIKING = re.compile(r"(?i)\b(?:not|never|no|n't|don'?t|isn'?t|wasn'?t|hardly)\W+(?:\w+\W+){0,2}$")
@@ -6644,8 +8223,22 @@ def no_hooks(mem):
 
 
 def kept_patterns(mem):
-    empty = dict(patterns=[], shelf=[], refused=[], skip=[], went=[], last={}, wide={}, since={}, off=[], told=False, asked={})
-    empty["apart"] = []  # [the number of a project it was taken out of while it was switched off there, where that was]
+    empty = dict(
+        patterns=[],
+        shelf=[],
+        refused=[],
+        skip=[],
+        went=[],
+        last={},
+        wide={},
+        since={},
+        off=[],
+        told=False,
+        asked={},
+    )
+    empty[
+        "apart"
+    ] = []  # [the number of a project it was taken out of while it was switched off there, where that was]
     return dict(empty, **read_json(patterns_file(mem), {}))
 
 
@@ -6700,7 +8293,9 @@ def app_name(app):
 def day_of(at):
     """14 Dec, with its year when that isn't this one."""
     d = datetime.datetime.fromtimestamp(at)
-    return "%d %s" % (d.day, d.strftime("%b")) + (" %d" % d.year if d.year != datetime.date.today().year else "")
+    return "%d %s" % (d.day, d.strftime("%b")) + (
+        " %d" % d.year if d.year != datetime.date.today().year else ""
+    )
 
 
 PATTERN_LINES = (
@@ -6720,10 +8315,19 @@ def pattern_in_full(p, for_app=None):
     out += ["%s: %s" % (name, p[k]) for k, name in PATTERN_LINES if p.get(k)]
     rows = []
     for q in p.get("from", []):
-        words_ = '"%s"' % q["words"] if for_app in (None, q.get("app")) else "(typed in %s)" % app_name(q.get("app"))
+        words_ = (
+            '"%s"' % q["words"]
+            if for_app in (None, q.get("app"))
+            else "(typed in %s)" % app_name(q.get("app"))
+        )
         there = " in " + app_name(q.get("app")) if for_app is None and q.get("app") else ""
-        rows.append("%s%s, %s, %s%s" % (day_of(q["at"]), there, q["did"], words_, " (%s)" % q["note"] if q.get("note") else ""))
-    if p.get("apart") and for_app is None:  # their words are gone from it, so nothing else would show the owner that
+        rows.append(
+            "%s%s, %s, %s%s"
+            % (day_of(q["at"]), there, q["did"], words_, " (%s)" % q["note"] if q.get("note") else "")
+        )
+    if (
+        p.get("apart") and for_app is None
+    ):  # their words are gone from it, so nothing else would show the owner that
         rows.append("chats that are, or may be, from a project where patterns were switched off")
     return "\n".join(out + (["From: " + "; ".join(rows)] if rows else []))
 
@@ -6733,9 +8337,9 @@ def patterns_page(mem, st):
     ps = st["patterns"]
     out = ["# What your agent has come to understand about how the two of you work", ""]
     out.append(
-        "It looks back over your chats every few days and keeps this by itself: %d sentences at most. \"You\" is you, and "
-        "\"I\" is the agent. The ones you've said yes to keep their sentence word for word. The rest are hunches. They "
-        "lean on the agent's habits and never overrule what you say. Tell your agent \"yes\", \"no\", \"forget that one\" or "
+        'It looks back over your chats every few days and keeps this by itself: %d sentences at most. "You" is you, and '
+        '"I" is the agent. The ones you\'ve said yes to keep their sentence word for word. The rest are hunches. They '
+        'lean on the agent\'s habits and never overrule what you say. Tell your agent "yes", "no", "forget that one" or '
         "how you'd put it, and it changes here." % PATTERNS_MOST
     )
     if "all" in st["off"]:
@@ -6746,7 +8350,10 @@ def patterns_page(mem, st):
         out += ["", "Nothing yet. It takes a few days of working together."]
     if st["shelf"]:
         out += ["", "## Can't explain yet", ""]
-        out += ['- %s: "%s"' % (day_of(q["at"]) + (", " + q["did"] if q.get("did") else ""), q["words"]) for q in st["shelf"]]
+        out += [
+            '- %s: "%s"' % (day_of(q["at"]) + (", " + q["did"] if q.get("did") else ""), q["words"])
+            for q in st["shelf"]
+        ]
     if st["refused"]:
         out += ["", "## You said no to", ""] + ["- " + x["sentence"] for x in st["refused"]]
     return harmless("\n".join(out)) + "\n"
@@ -6759,7 +8366,8 @@ def pattern_line(p):
     ends = " Keep: %s" % dot(p["keep"]) if p.get("keep") else ""
     ends += " Stops at: %s" % dot(p["stops"]) if p.get("stops") else ""
     return harmless(
-        "- %s: %s%s First move: %s%s" % (big(p["when"].rstrip(".")), dot(p["sentence"]), only, dot(p["move"]), ends)
+        "- %s: %s%s First move: %s%s"
+        % (big(p["when"].rstrip(".")), dot(p["sentence"]), only, dot(p["move"]), ends)
     )
 
 
@@ -6770,7 +8378,9 @@ def pattern_lines(st, opening, command, room=9000, raise_one=True, brief=False):
         return ""
     end = []
     if opening is COMING_BACK:
-        new = next((i for i, p in enumerate(ps, 1) if raise_one and not p.get("agreed") and not p.get("raised")), 0)
+        new = next(
+            (i for i, p in enumerate(ps, 1) if raise_one and not p.get("agreed") and not p.get("raised")), 0
+        )
         say = [SAY_IT_ONCE % (number_word(new), command, new, command, new)] if new else []
         end = ["", " ".join([PUT_RIGHT_FIRST] + say + [NO_NEW_RULE])]
     lines = [pattern_line(p) for p in ps]
@@ -6798,7 +8408,9 @@ POINTS_BACK = re.compile(
 def is_plain_question(t):
     """Only at the start of a chat, and only when it is plain. In doubt it isn't one."""
     t = t.strip()
-    return len(t.split()) <= 40 and t.endswith("?") and not ASKED_FOR.match(t) and not MAKES_SOMETHING.search(t)
+    return (
+        len(t.split()) <= 40 and t.endswith("?") and not ASKED_FOR.match(t) and not MAKES_SOMETHING.search(t)
+    )
 
 
 MAKES_SOMETHING = re.compile(
@@ -6832,7 +8444,11 @@ class BesideAMessage:
     def answer(self, room):
         if not self.typed or self.scripted or not self.chat:
             return []
-        asked = [WHERE_IT_IS % engine_command()] if len(self.typed) < 400 and ASKS_ABOUT_US.search(self.typed) else []
+        asked = (
+            [WHERE_IT_IS % engine_command()]
+            if len(self.typed) < 400 and ASKS_ABOUT_US.search(self.typed)
+            else []
+        )
         return asked + (self.lines(room) if patterns_on(self.mem, self.st) else [])
 
     def lines(self, room):
@@ -6852,7 +8468,11 @@ class BesideAMessage:
                 self.more["squeezed"] = False
             if opening is COMING_BACK and self.app not in READ_BACK:
                 out.append(LEAVE_THE_REPLY)
-            elif opening is JOB_STARTS and not self.brief and claim_look_back(self.mem, self.st, self.app, self.chat):
+            elif (
+                opening is JOB_STARTS
+                and not self.brief
+                and claim_look_back(self.mem, self.st, self.app, self.chat)
+            ):
                 # Claude Code's own hook sees every command that names this program, and answers for one that was shut out
                 if self.app == "claude" or LookBack(self.mem, self.app, self.chat).ready():
                     out.append(TIME_TO_LOOK_BACK % (self.mem.root.replace("\\", "/"), command + " lookback"))
@@ -6885,7 +8505,10 @@ class BesideAMessage:
             return
         if self.app not in self.st["last"]:
             now = int(time.time())
-            change_patterns(self.mem, lambda st: (st["last"].setdefault(self.app, now), st["wide"].setdefault(self.app, now)))
+            change_patterns(
+                self.mem,
+                lambda st: (st["last"].setdefault(self.app, now), st["wide"].setdefault(self.app, now)),
+            )
         if self.app in READ_BACK:  # anywhere else the replies that are left count themselves
             add_to_count(self.mem, self.app, 1)
 
@@ -6924,7 +8547,9 @@ def left_for_later(mem):
     down which project one was from. Where a hook knew the chat, that is looked up. Any other is nobody's: it isn't
     used, and is gone with the next one that's left or the next `setup`."""
     rows = read_json(patterns_file(mem, "left.json"), [])
-    rows = [r if r.get("project") else dict(r, project=chat_state(r.get("chat")).get("project", "")) for r in rows]
+    rows = [
+        r if r.get("project") else dict(r, project=chat_state(r.get("chat")).get("project", "")) for r in rows
+    ]
     return [r for r in rows if r["project"]]
 
 
@@ -6952,7 +8577,9 @@ def look_back_due(mem, st, app):
     n, days = replies_since(mem, app), (now - last) / DAY
     if not (n >= 20 and days >= 3 or n >= 5 and days >= 21):
         return ""
-    wide = app in READ_BACK and now - st["wide"].get(app, last) >= 30 * DAY and st["since"].get(app, 0) + n >= 60
+    wide = (
+        app in READ_BACK and now - st["wide"].get(app, last) >= 30 * DAY and st["since"].get(app, 0) + n >= 60
+    )
     return "wide" if wide else "near"
 
 
@@ -6974,7 +8601,14 @@ def claim_look_back(mem, st, app, chat=""):
 # reading the chats back
 
 
-CHAT_LINE = (b'"user"', b'"assistant"', b'"UserMessage"', b'"USER_INPUT"', b'"PLANNER_RESPONSE"', b"queued_command")
+CHAT_LINE = (
+    b'"user"',
+    b'"assistant"',
+    b'"UserMessage"',
+    b'"USER_INPUT"',
+    b'"PLANNER_RESPONSE"',
+    b"queued_command",
+)
 FILE_WRITTEN = re.compile(r"\*\*\* (?:Add|Update) File: ([^\\\n\"]+)")
 
 
@@ -7000,7 +8634,12 @@ def whole_chat(log, may_read=None):
             patch = b"*** Begin Patch" in raw and b"apply_patch" in raw
             if not patch and not any(k in raw for k in CHAT_LINE):
                 continue
-            if b'"toolUseResult"' in raw and b'"answers"' not in raw or b'"tool_result"' in raw and b'"answers"' not in raw:
+            if (
+                b'"toolUseResult"' in raw
+                and b'"answers"' not in raw
+                or b'"tool_result"' in raw
+                and b'"answers"' not in raw
+            ):
                 continue
             line = raw.decode("utf-8", "replace")
             if NOT_A_TURN.search(line):
@@ -7017,7 +8656,9 @@ def whole_chat(log, may_read=None):
                 for p in FILE_WRITTEN.findall(json.dumps(d.get("payload"), ensure_ascii=False)):
                     yield "file", at, os.path.basename(p.strip())
                 continue
-            for b in parts_of((d.get("message") or {}).get("content") if isinstance(d.get("message"), dict) else None):
+            for b in parts_of(
+                (d.get("message") or {}).get("content") if isinstance(d.get("message"), dict) else None
+            ):
                 if b.get("type") == "tool_use" and b.get("name") in ("Write", "Edit", "MultiEdit"):
                     made = str((b.get("input") or {}).get("file_path") or "")
                     yield "file", at, os.path.basename(made.replace("\\", "/"))
@@ -7159,7 +8800,9 @@ class CodexToAsk:
         name = "%s %d" % (number, turns)
         stop = time.time() + CODEX_ANSWERS_IN
         if self.p:
-            self.say({"id": name, "method": "thread/read", "params": {"threadId": number, "includeTurns": turns}})
+            self.say(
+                {"id": name, "method": "thread/read", "params": {"threadId": number, "includeTurns": turns}}
+            )
         while self.p:
             try:
                 line = self.answers.get(timeout=max(0.01, stop - time.time()))
@@ -7207,7 +8850,9 @@ def replies_in(log, may_read=None):
 def how_strong(t):
     """(liked, disliked): how many strong words there are of either kind. English only, so in any other language the
     replies are simply spread evenly."""
-    liked = [m for m in HAPPY.finditer(t) if not BEFORE_THE_LIKING.search(t[max(0, m.start() - 30) : m.start()])]
+    liked = [
+        m for m in HAPPY.finditer(t) if not BEFORE_THE_LIKING.search(t[max(0, m.start() - 30) : m.start()])
+    ]
     loud = t.count("!") + len(re.findall(r"\b[A-Z]{4,}\b", t))
     a, b = len(liked), len(UNHAPPY.findall(t))
     return (a + min(loud, 2) if a and a >= b else 0, b + min(loud, 2) if b > a else 0)
@@ -7258,7 +8903,9 @@ def pick_replies(rs, most, names=()):
         return rs
     named = Counter(w for r in rs for w in {stem(x) for x in words(r["words"])} if w in names)
     about = lambda r: [named[w] for w in {stem(x) for x in words(r["words"])} if w in named]
-    first = sorted([r for r in rs if about(r)], key=lambda r: (min(about(r)), -r["at"]))[: most // 4]  # rarest first
+    first = sorted([r for r in rs if about(r)], key=lambda r: (min(about(r)), -r["at"]))[
+        : most // 4
+    ]  # rarest first
     rs, most = [r for r in rs if r not in first], most - len(first)
     even = spread(rs, most - most // 2)
     rest = [r for r in rs if r not in even]
@@ -7290,9 +8937,16 @@ def records_of(chats):
     """The apps' own records of these chats, also the ones Codex has squeezed since. There can be thousands of records,
     so they are gone through once and not for every chat."""
     out = {}
-    places = (glob.escape(codex_home()), "sessions", "*", "*", "*", "*.jsonl*"), (glob.escape(claude_home()), "projects", "*", "*.jsonl")
+    places = (glob.escape(codex_home()), "sessions", "*", "*", "*", "*.jsonl*"), (
+        glob.escape(claude_home()),
+        "projects",
+        "*",
+        "*.jsonl",
+    )
     for at in places:
-        for p in sorted(glob.glob(os.path.join(*at)), reverse=True) if chats else ():  # the plain one goes over the squeezed
+        for p in (
+            sorted(glob.glob(os.path.join(*at)), reverse=True) if chats else ()
+        ):  # the plain one goes over the squeezed
             name = re.sub(r"\.jsonl.*$", "", os.path.basename(p))
             name = name[-36:] if name.startswith("rollout-") else name
             if name in chats:
@@ -7304,7 +8958,8 @@ class WhoseChat:
     """Which chats a look back may read. The nearest memory decides. A client's folder can lie within another one, and
     where the owner has switched this off in there, nobody reads its chats from above either. In doubt it isn't read.
 
-    A chat has a `folder`, as far as anybody knows, and a `project` when that was written down while it could be seen."""
+    A chat has a `folder`, as far as anybody knows, and a `project` when that was written down while it could be seen.
+    """
 
     def __init__(self, mem, st):
         self.mine = projects_read(mem, st)
@@ -7318,7 +8973,10 @@ class WhoseChat:
 
     @staticmethod
     def ways_to_write(p):
-        return {unicodedata.normalize("NFC", x).lower().rstrip("\\/") + os.sep for x in (os.path.abspath(p), os.path.realpath(p))}
+        return {
+            unicodedata.normalize("NFC", x).lower().rstrip("\\/") + os.sep
+            for x in (os.path.abspath(p), os.path.realpath(p))
+        }
 
     def around(self, folder):
         """[(a project, a place it has or had that this folder is in)]"""
@@ -7348,7 +9006,9 @@ class WhoseChat:
         above = [(n, p) for n, p in self.around(folder) if n in self.off or n == project or not here]
         up = find_project(folder, self.known) if here else ""
         lost, number = emptied_project(folder, self.known) if here and not up else ("", "")
-        above += [(project_id(up), up)] if up else [(number, lost)] if lost else []  # deleted, and still that project
+        above += (
+            [(project_id(up), up)] if up else [(number, lost)] if lost else []
+        )  # deleted, and still that project
         d = folder if here and self.off else ""
         while d and not (up and same_place(d, up)):  # taken out of there since, its notes left
             above += [(project_id(d), d)] if project_id(d) in self.off else []
@@ -7364,7 +9024,8 @@ class WhoseChat:
 
     def look_up(self, folder, project):
         """({the projects it belongs to}, {those of them that are kept apart}, is that sure?). A folder that has gone can
-        have been anybody's. Where its project is known, it can still have been one in there that's kept apart now."""
+        have been anybody's. Where its project is known, it can still have been one in there that's kept apart now.
+        """
         names = self.names_of(folder, project) if folder else []
         ns = self.nearest(folder, project) | self.nearest(folder, "") if folder else set()
         apart = self.off & {project}.union(*(self.nearest(x, project) for x in names))
@@ -7384,7 +9045,11 @@ class WhoseChat:
         if ns:
             return any(n in self.mine for n in ns)
         # no memory of ours. In one of our folders that is another product's. Elsewhere the folder has moved since
-        return project in self.mine and bool(folder) and not any(is_inside(folder, r) for r in self.mine.values())
+        return (
+            project in self.mine
+            and bool(folder)
+            and not any(is_inside(folder, r) for r in self.mine.values())
+        )
 
     def project_of(self, folder, project=""):
         """What to write down with a reply from there: once its folder has gone, nobody can see that any more."""
@@ -7408,7 +9073,13 @@ def chats_since(mem, st, app, since):
 
 def app_of_record(log):
     name = os.path.basename(log)
-    return "codex" if name.startswith("rollout-") else "antigravity" if name.startswith("transcript") else "claude"
+    return (
+        "codex"
+        if name.startswith("rollout-")
+        else "antigravity"
+        if name.startswith("transcript")
+        else "claude"
+    )
 
 
 def claude_names(root):
@@ -7434,7 +9105,9 @@ def every_chat(mem, st, app, stop=float("inf")):
                         out.setdefault(p, (os.path.basename(p)[:-6], changed_at(p)))
     if app == "codex":
         in_ours = lru_cache(None)(lambda folder: any(is_inside(folder or os.sep, r) for r in roots.values()))
-        for p in glob.glob(os.path.join(glob.escape(codex_home()), "sessions", "*", "*", "*", "rollout-*.jsonl*")):
+        for p in glob.glob(
+            os.path.join(glob.escape(codex_home()), "sessions", "*", "*", "*", "rollout-*.jsonl*")
+        ):
             if time.time() > stop:
                 break
             folder = codex_chat_folder(p) if p.endswith(".jsonl") else ""
@@ -7525,17 +9198,26 @@ def leave_out(mem, st, just_now=False):
     back, and one that is going on with replies from there. Only within `change_patterns`.
 
     `just_now`: something has been switched off since these were taken. Then what is in doubt goes too. At any other time
-    a quote stays: it was sure when it was taken, and a folder that is renamed or deleted later changes nothing."""
+    a quote stays: it was sure when it was taken, and a folder that is renamed or deleted later changes nothing.
+    """
     whose = WhoseChat(mem, st)
-    old = [q for q in quotes_in(st) if "folder" not in q]  # 6.1.0 didn't write down whose it was. The app's record says so
+    old = [
+        q for q in quotes_in(st) if "folder" not in q
+    ]  # 6.1.0 didn't write down whose it was. The app's record says so
     logs = records_of({q["chat"] for q in old})
     for q in old:
         q["folder"] = folder_of_chat(logs.get(q["chat"], ""), q["chat"])
-        q["project"] = whose.project_of(q["folder"], q.get("project") or chat_state(q["chat"]).get("project", ""))
+        q["project"] = whose.project_of(
+            q["folder"], q.get("project") or chat_state(q["chat"]).get("project", "")
+        )
     if not whose.off:
         return st
     read = lambda r: not whose.kept_apart(r.get("folder", ""), r.get("project", ""))
-    stays = lambda q: read(q) if just_now or q in old else not whose.surely_apart(q["folder"], q.get("project", ""))
+    stays = (
+        lambda q: read(q)
+        if just_now or q in old
+        else not whose.surely_apart(q["folder"], q.get("project", ""))
+    )
     st["shelf"] = [q for q in st["shelf"] if stays(q)]
     for p in st["patterns"]:
         left = [q for q in p.get("from", []) if stays(q)]
@@ -7576,7 +9258,12 @@ def reply_shown(i, r, chats, numbers, wide, named=()):
         under[name].append(str(n))
     for name, ns in under.items():
         one = len(ns) == 1
-        head += ". It names %s, and pattern%s %s rest%s on that" % (name, "" if one else "s", " and ".join(ns), "s" if one else "")
+        head += ". It names %s, and pattern%s %s rest%s on that" % (
+            name,
+            "" if one else "s",
+            " and ".join(ns),
+            "s" if one else "",
+        )
     out = [head]
     out.append("They'd asked: " + (short_of(r["asked"], a) or "(this opened the chat)"))
     if r["did"]:
@@ -7664,13 +9351,17 @@ class LookBack:
         began = time.time()
         j["replies"] = gather(self.mem, st, self.app, kind, now, seconds)
         j["cut"] = seconds if time.time() - began > seconds else 0  # there was more to read
-        with OneAtATime("patterns", 6):  # that took a while, and the owner can have switched it off somewhere meanwhile
+        with OneAtATime(
+            "patterns", 6
+        ):  # that took a while, and the owner can have switched it off somewhere meanwhile
             before, st = st, kept_patterns(self.mem)
             if not patterns_on(self.mem, st):
                 j["replies"] = []
             elif (st["off"], st["apart"]) != (before["off"], before["apart"]):
                 whose = WhoseChat(self.mem, st)
-                j["replies"] = [r for r in j["replies"] if not whose.kept_apart(r.get("folder", ""), r.get("project", ""))]
+                j["replies"] = [
+                    r for r in j["replies"] if not whose.kept_apart(r.get("folder", ""), r.get("project", ""))
+                ]
             j["off"] = st["off"]
             if j["replies"]:
                 self.keep_job(j)
@@ -7682,9 +9373,12 @@ class LookBack:
             return ""
         everywhere = "all" in kept_patterns(self.mem)["off"]
         how = "`how_we_work` with what: %s" if self.tools else "`" + engine_command() + " patterns %s`"
-        return "Nothing was read: this is switched off %s. When the owner wants it back, %s switches it on." % (
-            "for every project on this computer" if everywhere else "for this project",
-            how % ("on" if everywhere else "on here"),
+        return (
+            "Nothing was read: this is switched off %s. When the owner wants it back, %s switches it on."
+            % (
+                "for every project on this computer" if everywhere else "for this project",
+                how % ("on" if everywhere else "on here"),
+            )
         )
 
     def text(self, part=1, kind="", second=False, seconds=70):
@@ -7736,7 +9430,10 @@ class LookBack:
         chats = {c: i for i, c in enumerate(dict.fromkeys(r["chat"] for r in j["replies"]), 1)}
         numbers = {p["id"]: i for i, p in enumerate(kept_patterns(self.mem)["patterns"], 1)}
         named = names_again(j["replies"], kept_patterns(self.mem)["patterns"])
-        blocks += [reply_shown(i, r, chats, numbers, wide, named.get(i - 1, ())) for i, r in enumerate(j["replies"], 1)]
+        blocks += [
+            reply_shown(i, r, chats, numbers, wide, named.get(i - 1, ()))
+            for i, r in enumerate(j["replies"], 1)
+        ]
         parts = [""]
         for b in blocks:
             if parts[-1] and len(parts[-1]) + len(b) > PART_OF_IT:
@@ -7752,10 +9449,15 @@ class LookBack:
         if not st["patterns"]:
             out += ["Nothing yet.", ""]
         elif any(q.get("app") != j["app"] for p in st["patterns"] for q in p.get("from", [])):
-            out += ["Quotes typed in another app stay where they are by themselves. Leave them out of what you write.", ""]
+            out += [
+                "Quotes typed in another app stay where they are by themselves. Leave them out of what you write.",
+                "",
+            ]
         if st["shelf"]:
             out += ["# Put aside last time", ""]
-            out += ['- %s: "%s"' % (day_of(q["at"]), q["words"]) for q in st["shelf"] if q.get("app") == j["app"]] + [""]
+            out += [
+                '- %s: "%s"' % (day_of(q["at"]), q["words"]) for q in st["shelf"] if q.get("app") == j["app"]
+            ] + [""]
         if st["refused"]:
             out += ["# What they've said no to", ""] + ["- " + x["sentence"] for x in st["refused"]] + [""]
         return "\n".join(out + self.their_rules()).strip()
@@ -7776,12 +9478,12 @@ class LookBack:
         """How it comes back. The file is taken by the program at once, and the answer says what became of it."""
         if self.tools:
             return (
-                'When you have it, hand it in with `how_we_work`, what: result, and all of it in `text`: only the '
+                "When you have it, hand it in with `how_we_work`, what: result, and all of it in `text`: only the "
                 'patterns, "Can\'t explain yet" and "The order". If something in it is wrong the answer says what: put '
                 "that right and hand it in once more."
             )
         return (
-            "When you have it, write it with your file-writing tool to %s, only the patterns, \"Can't explain yet\" and "
+            'When you have it, write it with your file-writing tool to %s, only the patterns, "Can\'t explain yet" and '
             '"The order". Then run `%s done`, which says whether it went in. If something in it is wrong it says what: '
             "put that right and hand it in once more. When it's in, you're finished, and your last message is one word: "
             "Done." % (os.path.join(self.mem.store, "in", "look-back.md").replace("\\", "/"), self.command)
@@ -7802,15 +9504,19 @@ class LookBack:
         if not j or not patterns_on(self.mem) or self.of_another(j):
             return "Not filed: there is no look back going on, or it was filed already."
         found, shelf, order = read_look_back(raw)
-        nothing_new = re.search(r"(?im)^\W*the order\W*$", tidy(raw))  # with nothing under it: that's an answer too
+        nothing_new = re.search(
+            r"(?im)^\W*the order\W*$", tidy(raw)
+        )  # with nothing under it: that's an answer too
         if not found and not shelf and not order and not nothing_new:
-            wrong = ["I can't find a pattern in it, nor \"The order\". Write them the way the look back says."]
+            wrong = ['I can\'t find a pattern in it, nor "The order". Write them the way the look back says.']
             good = []
         else:
             good, wrong = self.held_to_the_rules(j, found)
             wrong += self.gone_stale(j, good)
             if sum(named_line(x)[0] == "move" for x in tidy(raw).split("\n")) > len(found):
-                wrong.append("One of them has no sentence I can find. Put it in bold, on a line of its own right above the others.")
+                wrong.append(
+                    "One of them has no sentence I can find. Put it in bold, on a line of its own right above the others."
+                )
         if wrong and not j["tries"]:
             self.keep_job(dict(j, tries=1))
             return (
@@ -7838,13 +9544,24 @@ class LookBack:
         for k, at in (("words", "at"), ("asked", "asked_at")):
             for r in j["replies"]:
                 if parts and all(x in plain_words(r[k]) for x in parts):
-                    q = dict(at=r.get(at) or r["at"], chat=r["chat"], app=r["app"], did=mask_secrets(did)[0][:200])
-                    q.update({k: r.get(k, "") for k in ("folder", "project")})  # whose chat it was, for later on
+                    q = dict(
+                        at=r.get(at) or r["at"], chat=r["chat"], app=r["app"], did=mask_secrets(did)[0][:200]
+                    )
+                    q.update(
+                        {k: r.get(k, "") for k in ("folder", "project")}
+                    )  # whose chat it was, for later on
                     return dict(q, words=mask_secrets(words_)[0][:300], note=note)
-        st = kept_patterns(self.mem)  # two that were put aside earlier can make a pattern with one from this week
+        st = kept_patterns(
+            self.mem
+        )  # two that were put aside earlier can make a pattern with one from this week
         for q in st["shelf"] + [q for p in st["patterns"] for q in p.get("from", [])]:
             if parts and all(x in plain_words(q["words"]) for x in parts):
-                return dict(q, did=mask_secrets(did)[0][:200] or q.get("did", ""), words=mask_secrets(words_)[0][:300], note=note)
+                return dict(
+                    q,
+                    did=mask_secrets(did)[0][:200] or q.get("did", ""),
+                    words=mask_secrets(words_)[0][:300],
+                    note=note,
+                )
         return None
 
     def held_to_the_rules(self, j, found):
@@ -7859,41 +9576,79 @@ class LookBack:
             name = '"%s"' % short_of(p["sentence"], 70)
             missing = [n for k, n in PATTERN_LINES if k not in ("only", "pull") and not p.get(k)]
             if missing:
-                why.append("it has no line \"%s\"" % '", "'.join(missing))
-            size = len("\n".join([p["sentence"]] + ["%s: %s" % (n, p[k]) for k, n in PATTERN_LINES if p.get(k)]))
+                why.append('it has no line "%s"' % '", "'.join(missing))
+            size = len(
+                "\n".join([p["sentence"]] + ["%s: %s" % (n, p[k]) for k, n in PATTERN_LINES if p.get(k)])
+            )
             if size >= PATTERN_SIZE:
-                why.append("it is %d characters without its last line, and it has to stay under %d" % (size, PATTERN_SIZE))
+                why.append(
+                    "it is %d characters without its last line, and it has to stay under %d"
+                    % (size, PATTERN_SIZE)
+                )
             quotes, had = [], {plain_words(q["words"]): q for q in (old or {}).get("from", [])}
             for did, words_, note in p["from"]:
                 q = had.get(plain_words(words_)) or self.from_a_reply(j, did, words_, note)
                 if q:
-                    quotes.append(dict(q, did=mask_secrets(did)[0][:200] or q["did"], note=note or q.get("note", "")))
-                elif not j["tries"]:  # the second time the pattern rests on what really is there, if that's enough
-                    why.append('these words aren\'t in the replies you were given: "%s"' % short_of(words_, 90))
+                    quotes.append(
+                        dict(q, did=mask_secrets(did)[0][:200] or q["did"], note=note or q.get("note", ""))
+                    )
+                elif not j[
+                    "tries"
+                ]:  # the second time the pattern rests on what really is there, if that's enough
+                    why.append(
+                        'these words aren\'t in the replies you were given: "%s"' % short_of(words_, 90)
+                    )
             if old:
-                quotes = quotes or old.get("from", [])  # when none can be read, what it rested on still stands
+                quotes = quotes or old.get(
+                    "from", []
+                )  # when none can be read, what it rested on still stands
                 others = [q for q in old.get("from", []) if q.get("app") != j["app"] and q not in quotes]
                 quotes = (quotes + others[-max(0, 5 - len(quotes)) :])[:6] if len(quotes) < 5 else quotes[:5]
                 p = dict(old, **{k: p.get(k, "") for k, _ in PATTERN_LINES})
             else:
-                close = next((x for x in st["patterns"] if x.get("agreed") and much_alike(x["sentence"], p["sentence"])), None)
+                close = next(
+                    (
+                        x
+                        for x in st["patterns"]
+                        if x.get("agreed") and much_alike(x["sentence"], p["sentence"])
+                    ),
+                    None,
+                )
                 if close:
-                    why.append('they agreed to that one in these words, so keep them letter for letter: "%s"' % close["sentence"])
+                    why.append(
+                        'they agreed to that one in these words, so keep them letter for letter: "%s"'
+                        % close["sentence"]
+                    )
                 if any(much_alike(x["sentence"], p["sentence"]) for x in st["refused"]):
                     why.append("they've said no to that one")
-                if len(quotes) < 3 or len({day_of(q["at"]) for q in quotes}) < 2 or len({q["chat"] for q in quotes}) < 2:
+                if (
+                    len(quotes) < 3
+                    or len({day_of(q["at"]) for q in quotes}) < 2
+                    or len({q["chat"] for q in quotes}) < 2
+                ):
                     why.append("a new one rests on at least three replies, from two days and two chats")
                     if len(p["from"]) < 3:
                         n = len(p["from"])
-                        why[-1] += '. Under "From" %s could be read. Write each one like this, with a semicolon after it: %s' % (
-                            ("none", "only one", "only two")[n],
-                            '14 Dec, what I\'d done, "their words"',
+                        why[-1] += (
+                            '. Under "From" %s could be read. Write each one like this, with a semicolon after it: %s'
+                            % (
+                                ("none", "only one", "only two")[n],
+                                '14 Dec, what I\'d done, "their words"',
+                            )
                         )
                 if not why:
                     new += 1
                     if new > most:
-                        why.append("only %s new at a time, so leave this one for later" % ("five are" if most > 1 else "one is"))
-                p = dict({k: p.get(k, "") for k, _ in PATTERN_LINES}, sentence=p["sentence"], id=random_letters(6), agreed=0)
+                        why.append(
+                            "only %s new at a time, so leave this one for later"
+                            % ("five are" if most > 1 else "one is")
+                        )
+                p = dict(
+                    {k: p.get(k, "") for k, _ in PATTERN_LINES},
+                    sentence=p["sentence"],
+                    id=random_letters(6),
+                    agreed=0,
+                )
             if why:
                 wrong.append("%s: %s." % (name, "; ".join(why)))
             else:
@@ -7906,17 +9661,25 @@ class LookBack:
         the second time, that quote goes, and so does every sentence in the lines that names it. A hunch with fewer than
         two quotes left is let go. An agreed one stands on their yes."""
         now = {p["id"]: p for p in good}
-        ps = [now.get(p["id"], p) for p in kept_patterns(self.mem)["patterns"]] + [p for p in good if p["new"]]
+        ps = [now.get(p["id"], p) for p in kept_patterns(self.mem)["patterns"]] + [
+            p for p in good if p["new"]
+        ]
         against = {}
         for i, names in names_again(j["replies"], ps).items():
             r = j["replies"][i]
             for name, n in names:
-                about = [x for x in re.split(r"(?<=[.!?])\s+|\n", r["words"]) if name in x and TURNED.search(x)]
+                about = [
+                    x for x in re.split(r"(?<=[.!?])\s+|\n", r["words"]) if name in x and TURNED.search(x)
+                ]
                 if about:
                     against.setdefault(name, (r, about[0], []))[2].append(n)
         out = []
         for name, (r, sentence, numbers) in against.items():
-            its = lambda q: q["at"] < r["at"] and name in q["did"] + " " + q["words"] and not UNHAPPY.search(q["words"])
+            its = (
+                lambda q: q["at"] < r["at"]
+                and name in q["did"] + " " + q["words"]
+                and not UNHAPPY.search(q["words"])
+            )
             held = [(n, q) for n in numbers for q in ps[n - 1].get("from", []) if its(q)]
             lines = [n for n in numbers if name in " ".join(ps[n - 1].get(k, "") for k, _ in PATTERN_LINES)]
             if j["tries"]:
@@ -7928,7 +9691,10 @@ class LookBack:
                     good[:] = [x for x in good if x["id"] != p["id"]] + [p]
                     ps[n - 1] = p
             elif held or lines:
-                where = " and ".join('"%s"' % short_of(ps[n - 1]["sentence"], 60) for n in sorted({n for n, _ in held} | set(lines)))
+                where = " and ".join(
+                    '"%s"' % short_of(ps[n - 1]["sentence"], 60)
+                    for n in sorted({n for n, _ in held} | set(lines))
+                )
                 out.append(
                     '%s still names %s, and on %s they said of it: "%s" What they\'ve turned against holds nothing up, and '
                     "it's no example of where something stops. Put a reply in its place that still holds, or leave it out."
@@ -7965,7 +9731,9 @@ class LookBack:
         while len(ps) > PATTERNS_MOST:
             hunches = [p for p in ps if not p.get("agreed")]
             new_ones = {p["id"] for p in good if p["id"] not in {x["id"] for x in st["patterns"]}}
-            out = next((p for p in reversed(hunches) if p["id"] not in new_ones), hunches[-1] if hunches else ps[-1])
+            out = next(
+                (p for p in reversed(hunches) if p["id"] not in new_ones), hunches[-1] if hunches else ps[-1]
+            )
             ps.remove(out)
             gone.append(out)
         st["patterns"] = ps
@@ -7973,10 +9741,14 @@ class LookBack:
         for p in gone:
             q = p["from"][-1] if p["from"] else None
             shelf = shelf + ([dict(q, did="let go: " + p["sentence"])] if q else [])
-        rows = st["shelf"] + [q for q in shelf if plain_words(q["words"]) not in {plain_words(x["words"]) for x in st["shelf"]}]
+        rows = st["shelf"] + [
+            q for q in shelf if plain_words(q["words"]) not in {plain_words(x["words"]) for x in st["shelf"]}
+        ]
         rows = [q for q in rows if plain_words(q["words"]) not in used and (q["chat"], q["at"]) not in skip]
         st["shelf"] = rows[-SHELF_MOST:]
-        ps = leave_out(self.mem, st, j.get("off") != st["off"])["patterns"]  # it can have been switched off meanwhile
+        ps = leave_out(self.mem, st, j.get("off") != st["off"])[
+            "patterns"
+        ]  # it can have been switched off meanwhile
         st["last"][j["app"]] = j["at"]
         st["since"][j["app"]] = 0 if j["kind"] != "near" else st["since"].get(j["app"], 0) + j["counted"]
         if j["kind"] != "near":
@@ -8016,21 +9788,30 @@ def much_alike(a, b):
     return bool(x and y) and len(x & y) >= 0.65 * min(len(x), len(y))
 
 
-A_DAY = (
-    r"(?:\d{1,2}(?:st|nd|rd|th|\.)? (?:de )?[^\W\d_]{3,10}\.?(?: \d{4})?|\d{4}-\d\d-\d\d|[A-Z][a-z]{2,8} \d{1,2}(?:, \d{4})?)"
-)
+A_DAY = r"(?:\d{1,2}(?:st|nd|rd|th|\.)? (?:de )?[^\W\d_]{3,10}\.?(?: \d{4})?|\d{4}-\d\d-\d\d|[A-Z][a-z]{2,8} \d{1,2}(?:, \d{4})?)"
 SHORT_MONTH = r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)"
 SHORT_DAY = r"(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]{0,6},? "
 DASHES = " ,:;|-\u2013\u2014"
 # quote marks as they are in English, German, French, Danish and Japanese
-OPENS, CLOSES = "[\"\u201c\u201e\u00ab\u00bb\u300c\u300e]", "[\"\u201d\u201c\u00bb\u00ab\u300d\u300f]"
+OPENS, CLOSES = '["\u201c\u201e\u00ab\u00bb\u300c\u300e]', '["\u201d\u201c\u00bb\u00ab\u300d\u300f]'
 # One reply a pattern rests on: the day, what the agent had done, their words, and after them, on the same line and
 # between brackets, what came of it. Agents write them one after the other, or each on a line of its own with a dash, a
 # number, a day in bold letters or nothing at all in front of it.
 FROM_ROW = re.compile(
-    r"(?s)(?:^|[;.,\n\u00b7|\u2022]|\s)\s*[-*]?\s*[(*_]{0,3}(?:" + SHORT_DAY + r")?(" + A_DAY + r")[)*_,:]{0,4}"
-    r"(?: in [A-Z][\w ]{2,14}?(?=[)*_,:]))?[)*_,:]{0,4}\s+((?:(?!\n\W{0,6}" + A_DAY + r").){0,400}?)"
-    + OPENS + r"(.{1,700}?)" + CLOSES + r"(?=\s*(?:[^\w\s]|and\b|\n|$|\d{1,2} " + SHORT_MONTH + r"))"
+    r"(?s)(?:^|[;.,\n\u00b7|\u2022]|\s)\s*[-*]?\s*[(*_]{0,3}(?:"
+    + SHORT_DAY
+    + r")?("
+    + A_DAY
+    + r")[)*_,:]{0,4}"
+    r"(?: in [A-Z][\w ]{2,14}?(?=[)*_,:]))?[)*_,:]{0,4}\s+((?:(?!\n\W{0,6}"
+    + A_DAY
+    + r").){0,400}?)"
+    + OPENS
+    + r"(.{1,700}?)"
+    + CLOSES
+    + r"(?=\s*(?:[^\w\s]|and\b|\n|$|\d{1,2} "
+    + SHORT_MONTH
+    + r"))"
     r"(?:[ \t]*\((?!" + A_DAY + r"\))([^)\n]{3,60})\))?"
 )
 # The same reply when the whole line is in bold letters, or the day by itself: that is no sentence about the two of them.
@@ -8049,7 +9830,9 @@ def named_line(line):
     """Which of the lines under a sentence this is, and what it says. ("", "") when it is another."""
     m = NAMED_LINE.match(line)
     name = m.group(1).strip() if m else ""
-    if not name or m.group(2) != ":" and name[0].islower():  # "keep - and drop the rest" is how a line goes on
+    if (
+        not name or m.group(2) != ":" and name[0].islower()
+    ):  # "keep - and drop the rest" is how a line goes on
         return "", ""
     key = "rows" if name.lower() == "from" else {n.lower(): k for k, n in PATTERN_LINES}.get(name.lower(), "")
     return key, m.group(3).replace("**", "").strip() if key else ""
@@ -8058,10 +9841,18 @@ def named_line(line):
 def undressed(line):
     """A sentence without what an agent may have put round it: a heading, a dash, a number, bold letters, "(new)"."""
     s = re.sub(r"^[ >]*(?:#{1,6} )?(?:[-*\u2022] )?", "", line).replace("**", "").strip(" _")
-    s = re.sub(r"(?i)^(?:pattern\s*)?\d{1,2}\s*[.):](?!\d)\s*|^(?:the )?(?:sentence|pattern)\s*[.:]\s+", "", s)
-    s = re.sub(r"(?i)\s*\((?:agreed|a hunch|new|changed)\b[^()]*\)\s*$|\s[\u2013\u2014-]\s+(?:agreed|a hunch|new|changed)\.?\s*$", "", s)
+    s = re.sub(
+        r"(?i)^(?:pattern\s*)?\d{1,2}\s*[.):](?!\d)\s*|^(?:the )?(?:sentence|pattern)\s*[.:]\s+", "", s
+    )
+    s = re.sub(
+        r"(?i)\s*\((?:agreed|a hunch|new|changed)\b[^()]*\)\s*$|\s[\u2013\u2014-]\s+(?:agreed|a hunch|new|changed)\.?\s*$",
+        "",
+        s,
+    )
     s = s.strip(" *_").rstrip(":")
-    whole = re.fullmatch(r"[\"\u201c]([^\"\u201c\u201d]+)[\"\u201d]", s)  # and not one that only ends on a quoted word
+    whole = re.fullmatch(
+        r"[\"\u201c]([^\"\u201c\u201d]+)[\"\u201d]", s
+    )  # and not one that only ends on a quoted word
     return whole.group(1) if whole else s
 
 
@@ -8069,7 +9860,9 @@ def read_look_back(raw):
     """What the helper wrote: ([patterns], [(day, words) put aside], [the sentences in their order]). A sentence is a
     line in bold, or "You ..., and I ..." right above "Comes up when"."""
     text = tidy(raw).replace("\u2019", "'").replace("\u2018", "'")
-    text = re.sub(r"(?m)^([ >#-]*\*\*[^*\n]+)\n([^*\n]+\*\*[^\n*]*)$", r"\1 \2", text)  # a sentence over two lines
+    text = re.sub(
+        r"(?m)^([ >#-]*\*\*[^*\n]+)\n([^*\n]+\*\*[^\n*]*)$", r"\1 \2", text
+    )  # a sentence over two lines
     lines = [re.sub(r"\s+", " ", x).strip() for x in text.split("\n") if re.search(r"\w", x)]
     keys = [named_line(x)[0] for x in lines] + [""]
     found, shelf, order = [], [], []
@@ -8079,18 +9872,33 @@ def read_look_back(raw):
         s = undressed(line)
         other = not key and not A_SOURCE.match(s)
         heading = re.match(r"#{1,6} |\*\*", line)
-        bare = re.sub(r"[ :]*[(,].{0,60}$", "", s.lower()) if heading else s.lower()  # "The order, the most useful one first"
+        bare = (
+            re.sub(r"[ :]*[(,].{0,60}$", "", s.lower()) if heading else s.lower()
+        )  # "The order, the most useful one first"
         aside = re.fullmatch(r"(?:can't|cannot|can not) explain yet", bare) or (
-            other and len(s) < 60 and part != "the order" and re.search(r"can(?:'t|not| not) explain yet", s.lower())
+            other
+            and len(s) < 60
+            and part != "the order"
+            and re.search(r"can(?:'t|not| not) explain yet", s.lower())
         )
         if (aside or bare == "the order") and keys[i + 1] != "when":
             part, p, field = "can't explain yet" if aside else "the order", None, ""
             continue
-        bold = re.match(r"[\s>]*(?:\d+[.)]\s*|[-*]\s+)?\*\*(.+?)\*\*\s*(?:\((?:agreed|a hunch|new|changed)[^()]*\))?\s*$", line)
-        plain = re.search(r"(?i)\byou", s) and re.search(r"\bI\b", s) and not s[0].islower() and not (p and not field)
+        bold = re.match(
+            r"[\s>]*(?:\d+[.)]\s*|[-*]\s+)?\*\*(.+?)\*\*\s*(?:\((?:agreed|a hunch|new|changed)[^()]*\))?\s*$",
+            line,
+        )
+        plain = (
+            re.search(r"(?i)\byou", s)
+            and re.search(r"\bI\b", s)
+            and not s[0].islower()
+            and not (p and not field)
+        )
         if other and (bold and not part or (bold or plain) and keys[i + 1] == "when"):
             part, p, field = "", None, ""
-            if not re.fullmatch(r"(?i)(?:pattern|sentence)?\s*\d*", s):  # "Pattern 1", with the sentence below it
+            if not re.fullmatch(
+                r"(?i)(?:pattern|sentence)?\s*\d*", s
+            ):  # "Pattern 1", with the sentence below it
                 p = {"sentence": s, "rows": ""}
                 found.append(p)
         elif other and line.startswith("#") and heading:
@@ -8102,7 +9910,10 @@ def read_look_back(raw):
             if m:
                 shelf.append((re.sub(r"^\s*[-*]\s*", "", line[: m.start()]).strip(" :,"), m.group(1)))
         elif p and key and key != "rows" and key in p:
-            p, field = None, ""  # the lines of another one, whose sentence isn't there: they never go over this one's
+            p, field = (
+                None,
+                "",
+            )  # the lines of another one, whose sentence isn't there: they never go over this one's
         elif p and key:
             field = key
             p[field] = (p["rows"] + "\n" + says).strip() if key == "rows" else says
@@ -8110,8 +9921,14 @@ def read_look_back(raw):
             p[field] = (p.get(field, "") + ("\n" if field == "rows" else " ") + line).strip()
     for p in found:
         p["from"] = [
-            (re.sub(r"\s+", " ", did).lstrip(DASHES).rstrip(DASHES + "."), words_.strip(), (note or "").strip())
-            for _, did, words_, note in FROM_ROW.findall(p.pop("rows")[:6000])  # five of them are never that long
+            (
+                re.sub(r"\s+", " ", did).lstrip(DASHES).rstrip(DASHES + "."),
+                words_.strip(),
+                (note or "").strip(),
+            )
+            for _, did, words_, note in FROM_ROW.findall(
+                p.pop("rows")[:6000]
+            )  # five of them are never that long
         ]
         p["sentence"] = mask_secrets(harmless(p["sentence"]))[0]
         for k, _ in PATTERN_LINES:
@@ -8122,11 +9939,14 @@ def read_look_back(raw):
 
 def leave_reaction(mem, raw, app, chat, log, folder):
     """What an agent leaves in an app that keeps no record of its chats. It is there until the next look back.
-    `folder`: where that chat is. It can be a client's, within the project, and have been switched off at some time."""
+    `folder`: where that chat is. It can be a client's, within the project, and have been switched off at some time.
+    """
     got = {}
     key = ""
     for line in tidy(raw).split("\n"):
-        m = re.match(r"[\s>]*(?:[-*\u2022] +)?[*_]{0,3}(asked|did|said)[*_]{0,3}:[*_]{0,3}\s*(.*)$", line, re.I)
+        m = re.match(
+            r"[\s>]*(?:[-*\u2022] +)?[*_]{0,3}(asked|did|said)[*_]{0,3}:[*_]{0,3}\s*(.*)$", line, re.I
+        )
         key = m.group(1).lower() if m else key
         if key:
             got[key] = (got.get(key, "") + " " + (m.group(2) if m else line)).strip()
@@ -8142,7 +9962,9 @@ def leave_reaction(mem, raw, app, chat, log, folder):
     row = dict(at=at, app=app, chat=chat or datetime.date.fromtimestamp(at).isoformat(), had=[])
     row.update(project=mem.id, folder=folder)
     row.update(words=mask_secrets(said)[0][:2000], files=[])
-    row.update(asked=mask_secrets(got.get("asked", ""))[0][:600], did=mask_secrets(got.get("did", ""))[0][:900])
+    row.update(
+        asked=mask_secrets(got.get("asked", ""))[0][:600], did=mask_secrets(got.get("did", ""))[0][:900]
+    )
 
     def keep(st):
         st["last"].setdefault(app, row["at"])
@@ -8155,15 +9977,17 @@ def leave_reaction(mem, raw, app, chat, log, folder):
 def patterns_without(mem, notes):
     """The owner had something forgotten. What a pattern rests on goes as well where it is the same words, and the
     replies it came from are never read back again."""
-    said = [plain_words(x) for n in notes for x in ((n["quote"] or "") + "\n" + (n["text"] or "")).split("\n")]
+    said = [
+        plain_words(x) for n in notes for x in ((n["quote"] or "") + "\n" + (n["text"] or "")).split("\n")
+    ]
     said = [x for x in said if len(x) > 11]
     same = lambda q: any(plain_words(q["words"]) in x or x in plain_words(q["words"]) for x in said)
     st = kept_patterns(mem)
     rows = [q for p in st["patterns"] for q in p.get("from", [])] + st["shelf"]
     job = read_json(patterns_file(mem, "job.json"), {})
-    in_it = lambda r: any(x in plain_words(r.get(k) or "") for k in ("words", "asked", "did") for x in said) or (
-        len(plain_words(r["words"])) > 11 and same(r)
-    )
+    in_it = lambda r: any(
+        x in plain_words(r.get(k) or "") for k in ("words", "asked", "did") for x in said
+    ) or (len(plain_words(r["words"])) > 11 and same(r))
     if any(in_it(r) for r in job.get("replies", [])):
         delete(patterns_file(mem, "job.json"))
     left = read_json(patterns_file(mem, "left.json"), [])
@@ -8196,12 +10020,18 @@ def which_pattern(st, name):
 
 
 def patterns_command(mem, args, chat):
-    same = [engine_command(), "patterns"] + [shell_quoted(x) for x in args]  # the same line, for where it can be done
-    same += ["--in", shell_quoted(mem.typed_in.replace("\\", "/"))] if switches_a_folder("patterns", args) else []
+    same = [engine_command(), "patterns"] + [
+        shell_quoted(x) for x in args
+    ]  # the same line, for where it can be done
+    same += (
+        ["--in", shell_quoted(mem.typed_in.replace("\\", "/"))] if switches_a_folder("patterns", args) else []
+    )
     better = take_option(args, "--as")
     act = args.pop(0).lower() if args else "show"
     part = part_of_it(mem, mem.typed_in)
-    if act in ("on", "off") and args:  # `here` is the folder it is typed in, whichever project the chat was opened in
+    if (
+        act in ("on", "off") and args
+    ):  # `here` is the folder it is typed in, whichever project the chat was opened in
         there = find_project(mem.typed_in)
         mem, part = (Memory(there), part_of_it(Memory(there), mem.typed_in)) if there else (mem, part)
     try:
@@ -8216,7 +10046,8 @@ def patterns_command(mem, args, chat):
 
 def went_already(mem, args, chat, event):
     """Has this very command taken the pattern out? Its number belongs to the next one now. `went` has the number, when,
-    in which chat, and the event of the hook that did it for the command, or nothing when the command did it itself."""
+    in which chat, and the event of the hook that did it for the command, or nothing when the command did it itself.
+    """
     number, at, there, by = kept_patterns(mem)["went"] or ("", 0, "", "")
     if args[:2] not in (["no", number], ["forget", number]) or there not in ("", chat):
         return False
@@ -8233,10 +10064,17 @@ def about_patterns(mem, act, args, better="", chat="", part=""):
         off = "" if patterns_on(mem, st) else "Switched off for this project.\n\n"
         return off + patterns_page(mem, st) + "\nThis page is %s" % where, True
     if act not in ("yes", "no", "forget", "said"):
-        return "Nothing was done. It knows: patterns, patterns said|yes|no|forget NUMBER, patterns on|off [here].", False
+        return (
+            "Nothing was done. It knows: patterns, patterns said|yes|no|forget NUMBER, patterns on|off [here].",
+            False,
+        )
     p = which_pattern(st, args[0] if args else "")
     if not p:
-        return "Nothing was done: there is no pattern by that number. `%s patterns` lists them." % engine_command(), False
+        return (
+            "Nothing was done: there is no pattern by that number. `%s patterns` lists them."
+            % engine_command(),
+            False,
+        )
     if act == "said":
         change_one(mem, p, lambda x: x.update(raised=int(time.time())))
         update_chat(chat, raised=True)
@@ -8244,15 +10082,22 @@ def about_patterns(mem, act, args, better="", chat="", part=""):
     typed = tidy(" ".join(args[1:])).strip()
     if not typed or find_typed(mem, typed, chat)[0] not in (True, "question", "part", None):
         return (
-            "Not done: it takes the owner's own answer, letter for letter: `%s patterns %s %s \"<what they typed>\"`."
+            'Not done: it takes the owner\'s own answer, letter for letter: `%s patterns %s %s "<what they typed>"`.'
             % (engine_command(), act, args[0]),
             False,
         )
     if act == "yes":
         # in double quotes a shell on a Mac or Linux leaves the \ in front of a ! or a ' where it was
         sentence = re.sub(r"\\([!'])", r"\1", tidy(better)).strip() or p["sentence"]
-        change_one(mem, p, lambda x: x.update(agreed=int(time.time()), raised=x.get("raised") or 1, sentence=sentence))
-        said = 'Agreed: "%s" That sentence stays word for word. The lines under it can still get better.' % sentence
+        change_one(
+            mem,
+            p,
+            lambda x: x.update(agreed=int(time.time()), raised=x.get("raised") or 1, sentence=sentence),
+        )
+        said = (
+            'Agreed: "%s" That sentence stays word for word. The lines under it can still get better.'
+            % sentence
+        )
         if better and EATEN_BY_SHELL.search(sentence):
             said += " Part of it looks eaten by the command line. If it is, run that again with single quotes around it."
         return said, True
@@ -8272,7 +10117,10 @@ def about_patterns(mem, act, args, better="", chat="", part=""):
     if act == "no":
         said = 'Gone with its quotes, and it doesn\'t come back in other words: "%s"' % p["sentence"]
     else:
-        said = 'Forgotten, with the quotes under it: "%s" The replies it came from aren\'t read back again.' % p["sentence"]
+        said = (
+            'Forgotten, with the quotes under it: "%s" The replies it came from aren\'t read back again.'
+            % p["sentence"]
+        )
     if after:
         said += " These have moved up: " + " ".join(
             '%d. "%s"' % (i, x["sentence"]) for i, x in enumerate(after, len(st["patterns"]) - len(after))
@@ -8318,9 +10166,15 @@ def switch_patterns(mem, on, here, part=""):
     """`part`: the folder it was said in, when that is only a part of the project."""
     which = mem.id if here else "all"
     slashes = lambda p: p.replace("\\", "/")
-    if on and here and part and off_in_this_folder(mem, kept_patterns(mem), part):  # a memory of its own was taken out there
+    if (
+        on and here and part and off_in_this_folder(mem, kept_patterns(mem), part)
+    ):  # a memory of its own was taken out there
         change_patterns(mem, lambda st: on_again(st, off_in_this_folder(mem, st, part)))
-        return "Switched on for this folder, %s. It counts as a part of %s again." % (slashes(part), slashes(mem.root)), True
+        return (
+            "Switched on for this folder, %s. It counts as a part of %s again."
+            % (slashes(part), slashes(mem.root)),
+            True,
+        )
     if here and part:
         said = ONLY_A_PART % (slashes(part), slashes(mem.root))
         return said + (A_PART_ON_ITS_OWN % engine_command() if not on else ""), False
@@ -8336,24 +10190,40 @@ def switch_patterns(mem, on, here, part=""):
 
     change_patterns(mem, switch)
     if on and not patterns_on(mem):
-        return "On again there, but it is still switched off %s." % ("everywhere" if here else "for this project"), True
+        return (
+            "On again there, but it is still switched off %s."
+            % ("everywhere" if here else "for this project"),
+            True,
+        )
     place = "for this project, %s" % slashes(mem.root) if here else "for every project on this computer"
     if on:
         return "Switched on %s." % place, True
-    return "Switched off %s: nothing is read back%s and no lines go beside a message." % (
-        place,
-        " from its chats" if here else "",
-    ) + (
-        " Quotes from them are gone, and any guess that rested on those. One they've agreed to stays, and their page says "
-        "where it's from."
-        if here
-        else " What it had stays on its page."
-    ) + " `patterns forget NUMBER` erases one.", True
+    return (
+        "Switched off %s: nothing is read back%s and no lines go beside a message."
+        % (
+            place,
+            " from its chats" if here else "",
+        )
+        + (
+            " Quotes from them are gone, and any guess that rested on those. One they've agreed to stays, and their page says "
+            "where it's from."
+            if here
+            else " What it had stays on its page."
+        )
+        + " `patterns forget NUMBER` erases one.",
+        True,
+    )
 
 
 def lookback_command(mem, args, chat):
     """What a look back needs, a part at a time, and what became of the result."""
-    app = "codex" if os.environ.get("CODEX_THREAD_ID") else "claude" if os.environ.get("CLAUDE_CODE_SESSION_ID") else ""
+    app = (
+        "codex"
+        if os.environ.get("CODEX_THREAD_ID")
+        else "claude"
+        if os.environ.get("CLAUDE_CODE_SESSION_ID")
+        else ""
+    )
     app = take_option(args, "--app") or app
     seconds = int(take_option(args, "--within") or 70)
     what = args[0].lower() if args else ""
@@ -8398,9 +10268,7 @@ SAVE_REMINDER = (
     "of the memory page says. A change to the piece in hand, or a passing remark, isn't something to save."
 )
 NOT_TO_SAVE = "or a passing remark, isn't something to save."
-NOT_TO_SAVE_EITHER = (
-    "a passing remark, or one more case of something you already understand about the two of you, isn't something to save."
-)
+NOT_TO_SAVE_EITHER = "a passing remark, or one more case of something you already understand about the two of you, isn't something to save."
 FROM_NOW_ON = re.compile(
     r"(?i)\b(?:from (?:here|now|today) on(?:wards?)?|always|never|every time|whenever|(?:going|moving) forward|in (?:the )?future|"
     r"as a rule|standing rule|the rule|remember)\b"
@@ -8520,7 +10388,9 @@ def on_message(mem, ev):
     if ev.get("agent_id"):
         return ""  # one agent briefing another
     if MADE_BY_APP.match(msg):
-        return changed_meanwhile(mem, ev)  # the app talking to itself. The agent goes to work on it all the same
+        return changed_meanwhile(
+            mem, ev
+        )  # the app talking to itself. The agent goes to work on it all the same
     st = chat_state(ev.get("session_id"))
     mark = [hashlib.sha256(msg.encode("utf-8", "replace")).hexdigest()[:16], int(time.time())]
     last = st.get("last") or ["", 0]
@@ -8533,9 +10403,7 @@ def on_message(mem, ev):
     return Incoming(mem, ev, st, msg).answer(mark)
 
 
-PUT_IT_RIGHT = (
-    "If anything you have done or are about to do in this job rests on the older version, put it right before you go on."
-)
+PUT_IT_RIGHT = "If anything you have done or are about to do in this job rests on the older version, put it right before you go on."
 
 
 def changed_meanwhile(mem, ev):
@@ -8554,7 +10422,9 @@ def changed_meanwhile(mem, ev):
     out = it.news()
     heard = {} if it.more_to_say else {"heard": ev.get("filed")}
     if helper:
-        now = dict(given=(had.get("given", []) + [n["id"] for n in it.moved])[-60:], told=it.told[-60:], **heard)
+        now = dict(
+            given=(had.get("given", []) + [n["id"] for n in it.moved])[-60:], told=it.told[-60:], **heard
+        )
         helpers = dict([(k, v) for k, v in helpers.items() if k != helper][-19:] + [(helper, now)])
         update_chat(chat, helpers=helpers)
     else:
@@ -8610,7 +10480,7 @@ class Incoming:
             asked=phrases_asked_for(self.mem, self.typed),
             files=bool(INSTRUCTION_FILE.search(self.typed)),
             **({} if self.more_to_say else {"heard": self.ev.get("filed")}),
-            **beside.more
+            **beside.more,
         )
         if not self.ev.get("scripted"):
             remember_typed(self.mem, self.chat, self.typed)
@@ -8862,35 +10732,80 @@ def check_writing(mem, text, path="", page=(), asked=()):
     return out
 
 
-def planted_notes(mem, cmd, chat):
-    """A note written straight into the notes folder by a shell command never went through the door where the
-    owner's words are checked. It is filed again as the agent's own.
+# commands that write no file, and those that fetch what was written somewhere else
+ONLY_LOOKS = re.compile(
+    r"(?i)(?:cat|bat|type|gc|get-content|head|tail|less|more|ls|dir|gci|get-childitem|e?grep|rg|findstr|sls|"
+    r"select-string|wc|stat|file|diff|cmp|cd|pwd|echo|git (?:show|log|diff|status|blame|ls-files|pull|fetch|clone|"
+    r"checkout|switch|merge|rebase|restore|stash))(?![\w-])"
+)
+
+
+def only_looks(cmd):
+    """Can nothing in this command have written a note? Then looking at one never changes it."""
+    parts = [x.strip() for x in re.split(r"\|\||&&|[|;&\n]", cmd)]
+    return ">" not in cmd and all(ONLY_LOOKS.match(x) for x in parts if x)
+
+
+def planted_notes(mem, did, chat):
+    """A note put straight into the notes folder never went through the door where the owner's words are checked. It is
+    filed again as the agent's own. `did`: the shell command, or the path of the file another tool wrote.
     """
     out = []
-    filed = (
-        set((read_text(os.path.join(mem.cache, "filed"), 4000000) or "").split())
-        if re.search(r"\.bimri[\\/]+notes", cmd)
-        else None
-    )
-    for n in list(mem.all.values()) if filed is not None else ():
+    copies = None
+    if only_looks(did) or not re.search(r"(?i)\.bimri[\\/]+notes", did):
+        return out
+    for n in list(mem.all.values()):
+        if n["about"] not in did and os.path.basename(n["file"]) not in did:
+            continue
+        p = mem.path_of(n)
         try:
-            fresh_ = (
-                n["id"] not in filed
-                and time.time() - os.path.getmtime(long_path(mem.path_of(n))) < 120
-                and (n["about"] in cmd or os.path.basename(n["file"]) in cmd)
-            )
+            if time.time() - os.path.getmtime(long_path(p)) > 120:
+                continue
         except OSError:
             continue
-        if fresh_ and n["said"] in ("owner", "reported"):
-            t = mem.with_words(n)["text"]
-            delete(mem.path_of(n))
-            m = Memory(mem.root)
-            out.append(
-                "A note goes into .bimri/in, where it is checked and filed. This one was written "
-                "straight into the notes, so it is kept as yours, not the owner's. "
-                + m.save(n["about"], t, chat=chat or "")["say"]
-            )
+        # as it is now: a hook doesn't open every note again, so `mem` can have it as it was
+        raw = read_text(p) or ""
+        n = dict(n, **parse_note(raw, n["id"], n["about"]), tomb=content_mark(raw))
+        if n["said"] not in ("owner", "reported") and not n["claimed"]:
+            continue
+        if copies is None:
+            lines = (read_text(os.path.join(mem.cache, "copy.jsonl"), 400000000) or "").split("\n")
+            copies = [second_copy_line(x) for x in lines]
+        if not n["claimed"] and came_through_the_door(n, raw, copies):
+            continue
+        delete(p)
+        m = Memory(mem.root)
+        m.not_missing(n)
+        out.append(
+            "A note goes into .bimri/in, where it is checked and filed. This one was written "
+            "straight into the notes, so it is kept as yours, not the owner's. "
+            + m.save(n["about"], n["text"], chat=chat or "")["say"]
+        )
     return out
+
+
+def came_through_the_door(n, raw, copies):
+    """Was this note filed by this program, on whichever computer? Then it has its seal, and its file is only new
+    because it was moved here, brought back, or came with a sync. `copies`: every note this computer has read. They
+    show one whose words were changed in its file, and, for a note from before 6.1.2, an agent's own with the owner's
+    name put at the top.
+    """
+    whole = has_its_seal(raw)
+    if whole and "\nwho: " in raw.partition("\n---")[0]:
+        return True
+    changed = False
+    for file, was in copies:
+        if file != n["file"] and n["when"] not in was:
+            continue
+        x = parse_note(was, n["id"], n["about"])
+        if x["claimed"]:
+            continue
+        if x["said"] not in ("owner", "reported"):
+            if (x["when"], x["text"]) == (n["when"], n["text"]):
+                return False
+        elif file == n["file"] and content_mark(was) != n["tomb"]:
+            changed = changed or has_its_seal(was)
+    return changed or whole
 
 
 # what a command only looks up, so that asking twice does no harm
@@ -8943,7 +10858,7 @@ def shut_out(ev):
 WHICH_FOLDER = (
     "Nothing has been switched yet. That command couldn't do its work where you ran it. The memory does it for you, but it "
     "can't see from here which folder that was. Run it once more with the folder's full path in it: `%s patterns %s here "
-    "--in \"FULL PATH\"`. It counts for the project of that folder and for no other."
+    '--in "FULL PATH"`. It counts for the project of that folder and for no other.'
 )
 
 
@@ -8952,7 +10867,12 @@ def switches_a_folder(name, args):
     not the one a command ran in. That can be a client's, and then this would switch off the wrong one."""
     args = list(args)
     where = take_option(args, "--in")
-    return name == "patterns" and args[:1] in (["on"], ["off"]) and len(args) > 1 and not os.path.isabs(where or "")
+    return (
+        name == "patterns"
+        and args[:1] in (["on"], ["off"])
+        and len(args) > 1
+        and not os.path.isabs(where or "")
+    )
 
 
 def unanswered(mem, ev):
@@ -8979,7 +10899,12 @@ def unanswered(mem, ev):
         if name == "lookback":
             if re.search(r"Thiswaspart\d+of\d+\.|Thatwasthelastpart\.", came):
                 continue  # it had its part. Gathered again here, that could be out of date by now
-            args = args + ["--app", ev.get("app") or "claude", "--within", "15"]  # Codex stops a hook after thirty
+            args = args + [
+                "--app",
+                ev.get("app") or "claude",
+                "--within",
+                "15",
+            ]  # Codex stops a hook after thirty
         said = io.StringIO()
         with contextlib.redirect_stdout(said):
             run_command(name, args, ev.get("cwd") or mem.root, chat)
@@ -8989,7 +10914,9 @@ def unanswered(mem, ev):
         if answer and squash(answer)[:80] not in came:
             out.append(answer)
     why = "That command couldn't do its work where you ran it, so the memory answers it from here. There is no need "
-    return ([why + "to run it again or to ask for more rights. The answer:"] + out if out else []) + [which] * bool(which)
+    return ([why + "to run it again or to ask for more rights. The answer:"] + out if out else []) + [
+        which
+    ] * bool(which)
 
 
 def with_its_prices(cmd, ev, filed):
@@ -9027,7 +10954,9 @@ def on_write(mem, ev):
         return "\n".join(
             (unanswered(mem, ev) if ev.get("app") in ("codex", "antigravity") or shut_out(ev) else [])
             + planted_notes(mem, cmd, ev.get("session_id"))
-            + with_its_prices(cmd, ev, file_waiting(mem, chat, log, ev.get("cwd") or "", typed_=cmd, helper=helper))
+            + with_its_prices(
+                cmd, ev, file_waiting(mem, chat, log, ev.get("cwd") or "", typed_=cmd, helper=helper)
+            )
         )
     f = str(t.get("file_path") or t.get("path") or t.get("notebook_path") or "")
     f = os.path.join(ev.get("cwd") or mem.root, f)
@@ -9057,14 +10986,17 @@ def pressed_buttons(mem, ev):
 
 
 def left_in_memory(mem, ev, f, helper):
-    """A file written inside a memory's folder: filed at once when it lies where notes are left. That can be another
-    project's memory, on purpose."""
+    """A file written inside a memory's folder: filed at once when it lies where notes are left, and looked at when it
+    was put among the notes. That can be another project's memory, on purpose."""
     parts = f.replace("\\", "/").split("/")
     i = memory_part(f)
-    if [x.lower() for x in parts[i + 1 : i + 2]] != ["in"]:
+    where = "".join(parts[i + 1 : i + 2]).lower()
+    if where not in ("in", "notes"):
         return ""
     chat, log = ev.get("session_id") or "", ev.get("transcript_path") or ""
     there = find_project(os.path.normpath("/".join(parts[:i]) + "/"))
+    if where == "notes":
+        return "\n".join(planted_notes(Memory(there) if there else mem, f, chat))
     if not there or same_place(there, mem.root):
         return "\n".join(file_waiting(mem, chat, log, only=f, helper=helper))
     filed = file_waiting(Memory(there), chat, log, only=f, helper=helper)
@@ -9072,7 +11004,9 @@ def left_in_memory(mem, ev, f, helper):
 
 
 # whatever an app calls them, in small letters and without the _
-PUT_IN = "content filetext newstring newsource newstr newtext replacement replacementcontent codecontent".split()
+PUT_IN = (
+    "content filetext newstring newsource newstr newtext replacement replacementcontent codecontent".split()
+)
 TAKEN_OUT = "oldstring oldstr oldtext targetcontent".split()
 SEVERAL = "edits replacements replacementchunks chunks changes".split()
 
@@ -9093,7 +11027,9 @@ def adds_words(t):
     """More than our own lines, and more than what stood there before."""
     before = words_in(t, TAKEN_OUT).split("\n")
     after = words_in(t).split("\n")
-    added = [x for x in after if x.strip() not in BLOCK + (AGENTS_LINE, SAVE_HINT) and x not in before]
+    added = [
+        x for x in after if x.strip() not in BLOCK + (AGENTS_LINE, FURTHER_IN, SAVE_HINT) and x not in before
+    ]
     return bool(re.search(r"\w{3}\W+\w{3}", "\n".join(added)))
 
 
@@ -9702,17 +11638,14 @@ SORT_AGAIN = """#
 """
 
 
-def v5_sorted(five, job, sorted_by="", as_is=False):
+class V5Sorting:
     """What an agent made of version 5's notes: which are rules, which stay true, and each rule in one line.
     Every line is held against the note it came from. One that seems to say something else goes back once,
     with the reason: only words are compared here, so whoever wrote it may say it is right. A line nobody
-    stands by gives way to the note's own words, and those are never wrong. Returns that, and what is still
-    to be done.
+    stands by gives way to the note's own words, and those are never wrong. `run` returns that, and what is
+    still to be done.
     """
-    return V5Sorting(five, job, as_is).run(sorted_by)
 
-
-class V5Sorting:
     def __init__(self, five, job, as_is):
         self.five = five
         self.job = job  # the folder with the notes to sort, and the answers
@@ -9721,6 +11654,7 @@ class V5Sorting:
             {}
         )  # an agent's answers, by the code of the note: what it is, the line, the words to avoid
         self.stands_by = set()  # lines somebody says are right all the same
+        self.gave_way = []  # the subjects whose line said something else, twice
         self.texts = [even_out(v["text"]) for v in five["now"].values()]
 
     def run(self, sorted_by):
@@ -9749,14 +11683,22 @@ class V5Sorting:
                 again.append((code, v, line, why))
                 continue
             if len(line) > 200 or why and code not in self.stands_by:
+                self.gave_way += [key] if line else []
                 line = ""
             marks[key] = (kind, line, self.words_to_avoid(never, v) if kind == "rule" else [])
         if not todo and not again:
             return marks, ""
         return marks, self.ask(todo, again, tried)
 
+    def answers(self):
+        """The files with answers, in the order they were asked for: what is said about a line the second time counts."""
+        name = lambda p: os.path.basename(p).lower()
+        number = lambda p: [int(x) for x in re.findall(r"\d+", name(p))]
+        files = glob.glob(os.path.join(glob.escape(self.job), "*.done*"))
+        return sorted(files, key=lambda p: (name(p).startswith("again"), number(p), name(p)))
+
     def read_answers(self):
-        for p in sorted(glob.glob(os.path.join(glob.escape(self.job), "*.done*"))):
+        for p in self.answers():
             for line in (read_text(p) or "").split("\n"):
                 m = re.match(
                     r"(?i)\W*([0-9a-f]{6})\W*\|\s*(rule|fact|now|keep)\b\s*\|?\s*(.*)$", line.strip()
@@ -9820,8 +11762,9 @@ class V5Sorting:
                 size = 0
             piles[-1].append(line)
             size += len(line) + 1
-        done = len(glob.glob(os.path.join(glob.escape(self.job), "*.done*")))
-        for i, pile in enumerate(piles, done + 1):
+        # a number that has answers already isn't given out again
+        had = [int(x) for p in self.answers() for x in re.findall(r"\d+", os.path.basename(p))[:1]]
+        for i, pile in enumerate(piles, max(had, default=0) + 1):
             guide = SORT_GUIDE % ("sort-%02d.done" % i)
             write_over(os.path.join(self.job, "sort-%02d.txt" % i), guide + "\n" + "\n".join(pile) + "\n")
         folder = self.job.replace("\\", "/")
@@ -9845,7 +11788,9 @@ class V5Sorting:
         )
 
     def ask_again(self, again, tried):
-        out = SORT_GUIDE % "again.done" + SORT_AGAIN
+        # each asking has its own file for the answers, or the second would be written over the first
+        had = sum(os.path.basename(p).lower().startswith("again") for p in self.answers())
+        out = SORT_GUIDE % ("again-%d.done" % (had + 1) if had else "again.done") + SORT_AGAIN
         for code, v, line, why in again:
             out += "%s | owner | %s | %s\n    Your line: %s\n    What is wrong with it: %s\n" % (
                 code,
@@ -10046,7 +11991,7 @@ def v5_compare(five, marks, at, before=None):
 def v5_import(old, root, sorted_by="", tell=None):
     """Bring version 5's notes in `old` into a memory that is set up already, for trying it out."""
     five = v5_read(old)
-    marks, _ = v5_sorted(five, os.path.join(HOME, "move", "none"), sorted_by, True)
+    marks, _ = V5Sorting(five, os.path.join(HOME, "move", "none"), True).run(sorted_by)
     earlier, back = v5_write_notes(five, marks, os.path.join(root, ".bimri", "notes"))
     wrong, m = v5_compare(five, marks, root)
     write_pages(root)
@@ -10143,6 +12088,14 @@ SAVE_HINT = (
     "<!-- To have something remembered, write .bimri/in/<subject>.md. What is added to this file "
     "is not in the memory. -->"
 )
+# Claude Code reads this file in the folders inside this one too, but neither the two pages nor the hooks: tried on 28
+# December 2026, with git and without
+FURTHER_IN = (
+    "If this chat was opened in a folder inside this one, those two lines don't load, but the memory counts there too, "
+    "unless a folder on the way has a `.bimri` of its own. Before your first answer, read `.bimri/page.md` and "
+    "`.bimri/now.md` next to this file. What is to be remembered goes into the `.bimri/in` next to this file as well. If "
+    "there is no `.bimri` folder here, carry on without it."
+)
 AGENTS_LINE = (
     "This project's memory is in `.bimri/page.md` (how the owner wants things done) and "
     "`.bimri/now.md` (what is true and going on), one line per note. Read both before starting a "
@@ -10205,10 +12158,38 @@ def without_ours(s):
             perms[k] = [x for x in perms[k] if not is_ours(x)]
         if k in perms and not perms[k]:
             perms.pop(k)
-    for k in ("hooks", "permissions"):
+    if isinstance(s.get(SHUT_OUT), list):
+        s[SHUT_OUT] = [x for x in s[SHUT_OUT] if not is_ours(x)]
+    for k in ("hooks", "permissions", SHUT_OUT):
         if k in s and not s[k]:
             s.pop(k)
     return s
+
+
+SHUT_OUT = "claudeMdExcludes"
+
+
+def memory_above(root, known=None):
+    """The nearest folder above this one that has a memory too."""
+    here = os.path.abspath(root)
+    up = find_project(os.path.dirname(here), known)
+    return "" if not up or same_place(up, here) else up  # the top of a drive is its own folder above
+
+
+def pages_above(root):
+    """The memory's two pages in every folder above that has a memory. Claude Code reads the CLAUDE.md of those folders
+    here too, and asks the owner once whether the files it names may come along. With a yes, a client's folder that was
+    given a memory of its own would have everybody else's notes in every chat."""
+    known, out = known_projects(), []
+    up = memory_above(root, known)
+    while up and len(out) < 40:
+        there = os.path.abspath(up)
+        there = there.replace("\\", "/") if os.name == "nt" else there
+        # brackets mean something in there, an accent is one letter or two, and some apps write the drive small
+        there = re.sub(r"[^A-Za-z0-9_\s/:.,'-]+", "*", there.rstrip("/"))
+        out += ["%s/.bimri/%s.md" % (re.sub(r"^[A-Za-z]:", "?:", there), x) for x in ("page", "now")]
+        up = memory_above(up, known)
+    return out
 
 
 def read_settings(p):
@@ -10315,6 +12296,8 @@ def claude_settings(root, undo=False):
                 s.setdefault("hooks", {}).setdefault(event, []).extend(groups)
             for k, rules in claude_permissions().items():
                 s.setdefault("permissions", {}).setdefault(k, []).extend(rules)
+            if pages_above(root) and isinstance(s.get(SHUT_OUT, []), list):
+                s.setdefault(SHUT_OUT, []).extend(pages_above(root))
         if json.dumps(s) != was:
             if "BIMRI_HOME" not in was:  # with our hooks in it already, it isn't how it was before
                 keep_copy(root, ".claude/" + name)
@@ -10596,12 +12579,16 @@ def setup(root, undo=False, theirs=None, own=False, cowork=False, kept=None):
     why = not_here(root, undo, own, theirs, strangers, cowork, kept)
     if why:
         return NOTHING_CHANGED[:-2] + why
-    lost, its = emptied_project(root) if undo else ("", "")  # its .bimri was deleted by hand. That is the one to take out
+    lost, its = (
+        emptied_project(root) if undo else ("", "")
+    )  # its .bimri was deleted by hand. That is the one to take out
     for d in (notes, os.path.join(store, "in")):
         os.makedirs(d, exist_ok=True)
     new = not project_id(root)
     if new:
-        write_over(os.path.join(store, "id"), (its if lost and same_place(lost, root) else random_letters(16)) + "\n")
+        write_over(
+            os.path.join(store, "id"), (its if lost and same_place(lost, root) else random_letters(16)) + "\n"
+        )
     if theirs:
         for p in strangers:
             write_over(p, from_a_stranger(read_text(p) or ""))
@@ -10609,9 +12596,13 @@ def setup(root, undo=False, theirs=None, own=False, cowork=False, kept=None):
         did = [] if cowork or kept else claude_settings(root, undo)
     except ValueError as e:
         return str(e)
+    above = "" if kept else memory_above(root)
     if undo:
         did += [] if kept else instruction_lines(root, True)
-        return taken_out(root, did, notes)
+        said = taken_out(root, did, notes)
+        if above:
+            write_pages(above)  # it names the folders in it that are kept apart
+        return said
     if kept:
         os.makedirs(HOME, exist_ok=True)
         # the way up from here, with no name in it, so that the whole folder can be moved or renamed
@@ -10638,12 +12629,17 @@ def setup(root, undo=False, theirs=None, own=False, cowork=False, kept=None):
     did += instruction_lines(root, False, cowork)
     more, about = ([], []) if cowork else set_up_apps()
     write_pages(root, looked=None)
+    if above:
+        write_pages(above)
     say = ["Set up. Changed:"] + did + more + about
     if cowork:
         say.append("From the next task on Claude in Cowork has the memory. This task can use it now.")
         say += [] if INSIDE else about_looking_back(root, True)  # in there no chat is ever read back
         return "\n".join(say + older_memory(root) + ways_out(root))
     say += claude_too_old() + about_looking_back(root)
+    say += [KEPT_APART % above.replace("\\", "/")] if above else []
+    others = others_from_before(root)
+    say += [OTHERS_TOO % ", ".join(others[:20])] if others else []
     say.append(
         "Each file as it was is in %s. Open a new chat in this folder and it has the memory."
         % before_folder(root).replace("\\", "/")
@@ -10670,7 +12666,10 @@ def about_looking_back(root, cowork=False):
     if not st["told"]:
         change_patterns(mem, lambda now: now.update(told=True))
     page = patterns_file(mem, "patterns.md").replace("\\", "/")
-    out = ["Tell the owner this in one line, in your own words: %s. %s" % (WHAT_IT_DOES % page, HOW_IT_STOPS % command)]
+    out = [
+        "Tell the owner this in one line, in your own words: %s. %s"
+        % (WHAT_IT_DOES % page, HOW_IT_STOPS % command)
+    ]
     if cowork:
         return out
     app = "codex" if os.environ.get("CODEX_THREAD_ID") else "claude"
@@ -10718,9 +12717,9 @@ def not_here(root, undo, own, theirs, strangers, cowork=False, kept=None):
     up = "" if undo or own or kept or os.path.isdir(notes) else find_project(os.path.dirname(root))
     if up:
         return (
-            ". This folder is part of %s, which has a memory already, and every chat opened in here uses it. "
+            ". This folder is part of %s, which has a memory already, and every chat opened in here uses it.%s "
             "If this folder should have a memory of its own, for a client for instance, run `%s setup --own`."
-            % (up, this_command())
+            % (up, THERE_FIRST % this_command() if lines_from_before(up) else "", this_command())
         )
     if not undo and theirs is None and not os.path.isdir(notes):
         if os.path.isdir(os.path.join(store, "revisions")):
@@ -10752,9 +12751,12 @@ def instruction_lines(root, undo, cowork=False):
     there = COWORK_LINE[:24] in (read_text(a) or "")
     more = [COWORK_LINE] if cowork or there else []
     if os.path.exists(a) and os.path.exists(b) and os.path.samefile(a, b):  # one file under two names
-        bodies = {"CLAUDE.md": [IMPORT_LINES, AGENTS_LINE] + more + [SAVE_HINT]}
+        bodies = {"CLAUDE.md": [IMPORT_LINES, FURTHER_IN, AGENTS_LINE] + more + [SAVE_HINT]}
     else:
-        bodies = {"CLAUDE.md": [IMPORT_LINES] + more + [SAVE_HINT], "AGENTS.md": [AGENTS_LINE, SAVE_HINT]}
+        bodies = {
+            "CLAUDE.md": [IMPORT_LINES, FURTHER_IN] + more + [SAVE_HINT],
+            "AGENTS.md": [AGENTS_LINE, SAVE_HINT],
+        }
     did = []
     for f, body in bodies.items():
         p = os.path.join(root, f)
@@ -10784,13 +12786,46 @@ def instruction_lines(root, undo, cowork=False):
     return did
 
 
+def lines_from_before(root):
+    """What loads the memory in this folder was put there by an earlier version, so in Claude Code a chat in a folder
+    inside it isn't told where the memory is."""
+    text = read_text(os.path.join(root, "CLAUDE.md")) or ""
+    return BLOCK[0] in text and FURTHER_IN not in text
+
+
+def others_from_before(root):
+    """The other folders on this computer where that is so. In one that only Cowork uses no chat is opened further in."""
+    return [
+        p.replace("\\", "/")
+        for number, p in known_projects().items()
+        if p
+        and not same_place(p, root)
+        and lines_from_before(p)
+        and read_json(os.path.join(HOME, "known", number + ".json"), {}).get("hooks") is not False
+    ]
+
+
+OTHERS_TOO = (
+    "The memory in these folders was set up by an earlier version, and chats in the folders inside them don't have it in "
+    "Claude Code yet. Run this once in each of them as well: %s."
+)
+KEPT_APART = (
+    "This memory is kept apart from the one in %s: its notes don't come into the chats opened in here, and these don't come "
+    "into the chats opened there. What is written in that folder's own CLAUDE.md still counts in here, because Claude Code "
+    "reads it in every folder inside."
+)
+THERE_FIRST = (
+    " The memory there was set up by an earlier version, so run `%s setup` once in that folder first."
+)
+
+
 def without_our_lines(text):
     """Only ever our own lines are taken out, even when half of the block has been lost."""
     start, end = (re.escape(x) for x in BLOCK)
-    text = re.sub(r"\n*" + start + r"\n(?:[^\n]*\n){0,5}?" + end + r"\n*", "\n", text)
+    text = re.sub(r"\n*" + start + r"\n(?:[^\n]*\n){0,8}?" + end + r"\n*", "\n", text)
     ours = set(BLOCK) | set(IMPORT_LINES.split("\n"))
     # an earlier version may have put the rest of a line another way
-    begins = (AGENTS_LINE[:40], SAVE_HINT[:40], COWORK_LINE[:40])
+    begins = tuple(x[:40] for x in (AGENTS_LINE, FURTHER_IN, SAVE_HINT, COWORK_LINE))
     left = [x for x in text.split("\n") if x.strip() not in ours and not x.strip().startswith(begins)]
     return "\n".join(left).strip("\n")
 
@@ -10820,7 +12855,10 @@ def taken_out(root, did, notes):
     left = "The notes are still in %s. Delete that .bimri folder too if nobody wants them." % notes
     ours = os.path.join(HOME, "patterns")
     if not known_projects() and (read_json(os.path.join(ours, "patterns.json"), {}) or {}).get("patterns"):
-        left += "\nWhat it came to understand about how the two of them work is still in %s. The same goes for that." % ours
+        left += (
+            "\nWhat it came to understand about how the two of them work is still in %s. The same goes for that."
+            % ours
+        )
     return "Taken out of:\n%s\n%s" % ("\n".join(did), left)
 
 
@@ -11263,9 +13301,11 @@ class MovingIn:
                 "behind: %s" % (len(five["bad"]), ", ".join(five["bad"][:5]))
             )
         before = self.here_before()
-        marks, wait = v5_sorted(self.to_sort(five, before), self.job, sorted_by, as_is)
+        sorting = V5Sorting(self.to_sort(five, before), self.job, as_is)
+        marks, wait = sorting.run(sorted_by)
         if wait:
             raise Stopped(wait)
+        self.gave_way = sorting.gave_way
         self.tell("Building the new notes to one side")
         built, earlier, waiting = self.build(five, marks, before)
         with V5Lock(self.store) as lock:
@@ -11446,6 +13486,13 @@ class MovingIn:
             "it, and takes along what is saved from now on."
             % (len(built.current), earlier, engine_command()),
         ]
+        if self.gave_way:
+            names = ", ".join(sorted(self.gave_way)[:12])
+            names += " and %d more" % (len(self.gave_way) - 12) if len(self.gave_way) > 12 else ""
+            say.append(
+                "These rules are shown in their notes' own words, because the line written for each doesn't say "
+                "what its note says: %s." % names
+            )
         if waiting:
             say.append(
                 "%d thing%s saved in version 5 and never put in force. They count for nothing until the owner "
@@ -11888,11 +13935,26 @@ def reading_only():
         DRY = was
 
 
+def counted(mem):
+    """How many notes there are, and how many of them stand. An update goes by this, so two versions have to count
+    alike: a note somebody put there by hand counts as whatever it says it is, as it did before 6.1.2."""
+    global AT_THEIR_WORD
+    if any(n["claimed"] for n in mem.all.values()):
+        with reading_only():
+            AT_THEIR_WORD = True
+            try:
+                mem = Memory(mem.root)
+            finally:
+                AT_THEIR_WORD = False
+    return len(mem.all), len(mem.current)
+
+
 def selfcheck(root):
     """What a new version says about a memory before it is allowed near it. It writes nothing."""
     with reading_only():
         mem = Memory(root)
-        return dict(version=VERSION, notes=len(mem.all), current=len(mem.current), page=len(page_text(mem)))
+        notes, current = counted(mem)
+        return dict(version=VERSION, notes=notes, current=current, page=len(page_text(mem)))
 
 
 def update(new, number=""):
@@ -11916,19 +13978,17 @@ def update(new, number=""):
     for root in known_projects().values():
         if not os.path.isdir(os.path.join(root, ".bimri", "notes")):
             continue
-        mine = Memory(root)
+        notes, current = counted(Memory(root))
         got = what_it_reads(new, root)
         if isinstance(got, str):
             return "Not updated: the new version doesn't run here (%s). Nothing has changed." % got
-        if (got.get("notes"), got.get("current")) != (len(mine.all), len(mine.current)) or not got.get(
-            "page"
-        ):
+        if (got.get("notes"), got.get("current")) != (notes, current) or not got.get("page"):
             return "Not updated: the new version reads %s of %d notes in %s. Nothing has changed." % (
                 got.get("current"),
-                len(mine.current),
+                current,
                 root,
             )
-        seen += len(mine.current)
+        seen += current
     old = os.path.join(kept, "bimri-%s.py" % VERSION)
     write_over(old, read_text(engine) or "")
     if not write_over(engine, raw):
@@ -11970,23 +14030,23 @@ def hooks_silent(mem):
     return bool(t and (datetime.datetime.now().astimezone() - t).days >= 3)
 
 
-def missing_notes(mem):
-    return [
-        x[0]
-        for x in read_json(os.path.join(mem.cache, "missing.json"), [])
-        if x[0] not in mem.all and time.time() - x[1] < 30 * 86400
-    ]
-
-
 def new_permissions(root):
     """An update brings commands that Claude Code hasn't been told it may run without asking. The owner is never asked
-    about looking something up, so they go in when the next chat opens."""
+    about looking something up, so they go in when the next chat opens. The same goes for what has to stay out of here
+    (`pages_above`), once a folder above has a memory or has moved."""
     p = os.path.join(root, ".claude", "settings.local.json")
     there = read_text(p) or ""
-    if INSIDE or kept_by() or DRY or "bimri" not in there or "lookback" in there:
+    if INSIDE or kept_by() or DRY or "bimri" not in there:
         return
     s = read_settings(p)
-    if s and is_ours(s):
+    if not s or not is_ours(s):
+        return
+    shut = s.get(SHUT_OUT, [])
+    if (
+        "lookback" not in there
+        or isinstance(shut, list)
+        and [x for x in shut if is_ours(x)] != pages_above(root)
+    ):
         claude_settings(root)
 
 
@@ -12031,7 +14091,7 @@ def health_facts(mem):
     page = "up to date"
     if build_pages(mem) != [read_text(mem.page), read_text(mem.now)]:
         page = "rewritten" if write_pages(mem.root) else "held open"
-    missing = missing_notes(mem)
+    missing, theirs, gone = what_went(mem)
     waiting = [os.path.basename(p) for d in drop_folders(mem) for p, _ in waiting_files(d, all_=True)]
     failed = recent_failures()
     return {
@@ -12050,8 +14110,11 @@ def health_facts(mem):
         "hooks_failed": failed,
         "unread": mem.unread,
         "missing": missing,
+        "no_copy_left": gone,
         "left_to_file": waiting,
         "changed_by_hand": [n["id"] for n in mem.current if n.get("edited")],
+        "never_filed": [n["id"] for n in mem.current if n.get("claimed")],
+        "maybe_the_owners": sorted(set(theirs.values())),
         "waiting_for_the_owner": [n["about"] for n in mem.waiting],
         "patterns": patterns_health(mem),
     }
@@ -12060,7 +14123,11 @@ def health_facts(mem):
 def patterns_health(mem):
     st = kept_patterns(mem)
     if not patterns_on(mem, st):
-        return "" if kept_by() else "Looking back is switched off for this project. `patterns on` switches it on."
+        return (
+            ""
+            if kept_by()
+            else "Looking back is switched off for this project. `patterns on` switches it on."
+        )
     last = max(st["last"].values(), default=0)
     if not last:
         return ""
@@ -12141,6 +14208,12 @@ def health_words(mem, facts):
             "%d note files that were here in the last month are gone without being forgotten: %s. `%s "
             "bring-back` puts them back." % (len(missing), ", ".join(missing[:8]), engine_command())
         )
+    gone = facts["no_copy_left"]
+    if gone:
+        out.append(
+            "%d note files went without being forgotten, and there's no copy left of them: %s. If one mattered, the "
+            "owner can say it again." % (len(gone), ", ".join(gone[:8]))
+        )
     if mem.waiting:
         out.append(
             "%d thing%s from version 5 wait for the owner's word: `%s review`."
@@ -12160,6 +14233,13 @@ def health_words(mem, facts):
             "Changed by hand or by a search and replace since they were saved: %s. `show` gives what each said "
             "before." % ", ".join(facts["changed_by_hand"][:8])
         )
+    if facts["never_filed"]:
+        out.append(
+            "Put among the notes by hand, in the owner's name, so they count as an agent's: %s. If the owner said it, "
+            "leave a note in .bimri/in with their exact words." % ", ".join(facts["never_filed"][:8])
+        )
+    if facts["maybe_the_owners"]:
+        out.append(ask_whose(facts["maybe_the_owners"]))
     return "\n".join(out)
 
 
@@ -12660,6 +14740,10 @@ TOOLS = {
                 "What the owner typed that says so, letter for letter, every part you rely on. Leave it out when it "
                 "is your own finding.",
             ),
+            "question": (
+                "string",
+                "Only when those words just answer you, such as yes: what you had asked them, letter for letter.",
+            ),
             "kind": (
                 "rule|fact|note",
                 "rule: how they always want a thing done. fact: will still be true in a year, such as who owns what "
@@ -12879,7 +14963,9 @@ class Serving:
         version = version_of(read_text(there) or "")
         newer = version and version_order(version) >= version_order(VERSION)
         line = [sys.executable, "-I", there if newer else os.path.abspath(__file__), "tool", name]
-        said = json.dumps({"given": given if isinstance(given, dict) else {}, "folders": self.folders, "app": self.app})
+        said = json.dumps(
+            {"given": given if isinstance(given, dict) else {}, "folders": self.folders, "app": self.app}
+        )
         quiet = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
         try:
             r = subprocess.run(line, input=said.encode("ascii"), capture_output=True, timeout=200, **quiet)
@@ -12911,7 +14997,8 @@ def only_has_tools(app):
 
 def app_with_tools(name):
     """One word for an app that has the tools and nothing else, from what it calls itself. What was typed in one goes to
-    no other: there can be another company behind it. An app that gives no name counts as Claude's, as all did in 6.1.0."""
+    no other: there can be another company behind it. An app that gives no name counts as Claude's, as all did in 6.1.0.
+    """
     word = re.sub(r"[^a-z]+", "-", str(name or "").lower()).strip("-")[:40].strip("-")
     word = word or hashlib.sha256(str(name or "").encode("utf-8", "replace")).hexdigest()[:12]
     return "cowork" if not name or re.search("claude|cowork|local-agent", word) else "tools-" + word
@@ -13040,10 +15127,15 @@ class ToolCall:
         return True, found_notes(mem, self.texts("words"), self.yes("history"))[0]
 
     def save_note(self, mem):
-        kind = self.text("kind")
+        kind, text, question = self.text("kind"), self.text("text"), self.text("question")
+        line = re.search(r"(?m)^question: *(\S.*)$\n?", text)
+        if (
+            line and not question and self.text("owner_words")
+        ):  # where the app still has the list of tools without it
+            text, question = text.replace(line.group(0), "").strip(), line.group(1)
         r = mem.save(
             self.text("subject"),
-            self.text("text"),
+            text,
             owner=self.text("owner_words"),
             rule=True if kind == "rule" else None,  # `note` is what most fill in, so it never ends a rule
             fact=True if kind == "fact" else None,
@@ -13054,6 +15146,7 @@ class ToolCall:
             starts=self.text("starts"),
             waits=self.text("waits"),
             replaces=self.texts("replaces"),
+            question=question,
         )
         return r["ok"], [r["say"]]
 
@@ -13066,7 +15159,6 @@ class ToolCall:
         if not got:
             return True, ["Nothing in it goes against what the owner has ruled on."]
         return True, ["What the owner has ruled on that this piece of writing touches:"] + got[:8]
-
 
     def how_we_work(self, mem):
         what, number, words_ = self.text("what").lower(), self.text("number"), self.text("owner_words")
@@ -13089,17 +15181,22 @@ class ToolCall:
 
     def its_folder(self, mem):
         """(the folder the task named, as a path on this computer, what of that is only a part of the project). It may name
-        it by a path on a machine of its own, where this project is .../mnt/Shop. There is no path when nobody can tell."""
+        it by a path on a machine of its own, where this project is .../mnt/Shop. There is no path when nobody can tell.
+        """
         name = self.text("folder").strip("\"'`")
         if os.path.isabs(name) and os.path.isdir(name):
             return name, part_of_it(mem, name)
-        plain = lambda p: [x for x in re.split(r"[\\/]+", unicodedata.normalize("NFC", p)) if x not in ("", ".", "..")]
+        plain = lambda p: [
+            x for x in re.split(r"[\\/]+", unicodedata.normalize("NFC", p)) if x not in ("", ".", "..")
+        ]
         parts, root = plain(name), [x.casefold() for x in plain(mem.root)]
         low = [x.casefold() for x in parts]
         cut = len(low) - low[::-1].index("mnt") if "mnt" in low[:-1] else 0
         cut += next((n for n in range(len(low) - cut, 0, -1) if root[-n:] == low[cut : cut + n]), 0)
         below = [glob.escape(x) for x in parts[cut:]]
-        there = [p for up in ((), ("*",)) for p in glob.glob(os.path.join(glob.escape(mem.root), *up, *below))]
+        there = [
+            p for up in ((), ("*",)) for p in glob.glob(os.path.join(glob.escape(mem.root), *up, *below))
+        ]
         return next(filter(os.path.isdir, there), ""), name if below else ""
 
 
@@ -13422,7 +15519,9 @@ class Moment:
             self.whose_chat()
         if self.app == "cursor" and self.kind == "said" and chat_state(self.chat).get("back"):
             return "", self.send_back()
-        self.ev["filed"] = filed_so_far(self.cache)  # before the memory is read: what comes after is looked at next time
+        self.ev["filed"] = filed_so_far(
+            self.cache
+        )  # before the memory is read: what comes after is looked at next time
         self.quiet = self.nothing_to_see()
         if self.quiet and not self.something_new():
             return "", ""
@@ -13436,7 +15535,9 @@ class Moment:
             return False
         helper = str(self.ev.get("agent_id") or "")[:60]
         heard = st.get("helpers", {}).get(helper, {}) if helper else st
-        return heard.get("heard") != self.ev["filed"] or bool(set(st.get("forgot", [])) - set(heard.get("told", [])))
+        return heard.get("heard") != self.ev["filed"] or bool(
+            set(st.get("forgot", [])) - set(heard.get("told", []))
+        )
 
     def no_memory(self, at):
         if self.kind != "start" or not emptied_project(at)[0]:
@@ -13608,14 +15709,16 @@ def unknown_option(a):
 
 def review(mem, a, chat):
     """What was saved in version 5 and never put in force there. It is part of nothing until the owner has been
-    asked, and their answer settles it.
+    asked, and their answer settles it. And notes that may be theirs, which nothing here can tell any more.
     """
     rule, fact = yes_no_option(a, "--rule"), yes_no_option(a, "--fact")
     w = mem.waiting
+    lost = what_went(mem)[1]
+    maybe = [mem.with_words(mem.all[i]) for i in dict.fromkeys(lost.values())]
     act = a[0].lower() if a else ""
     if act in ("yes", "no") and len(a) > 1:
         about = mem.subject_named(a[1])
-        ns = [n for n in w if n["about"] == about or n["id"] == a[1]]
+        ns = [n for n in w + maybe if n["id"] == a[1]] or [n for n in w + maybe if n["about"] == about]
         reply = tidy(" ".join(a[2:])).strip()
         if not ns:
             return "Nothing by that name is waiting. `%s review` lists what is." % engine_command()
@@ -13625,14 +15728,17 @@ def review(mem, a, chat):
                 'they typed>"`.' % (engine_command(), act, a[1])
             )
         n = ns[-1]
-        ok, spoke, _ = find_typed(mem, reply, chat)
+        ok, spoke, log = find_typed(mem, reply, chat)
         if ok in (False, "part"):
             return (
                 "Not done: those words aren't an exact run of anything the owner typed here. Ask "
                 "them, and give their answer letter for letter."
             )
         if act == "yes":
-            fit, why = check_wording(n["text"], reply, n["text"])
+            asked = question_answered(log, reply, n["text"]) if ok is True else ""
+            if not word_for_word(n["text"], asked):  # put to them in other words, or this app can't show it
+                asked = "Is this yours?\n\n" + "\n".join("> " + x for x in n["text"].split("\n"))
+            fit, why = check_wording(n["text"], reply, asked)
             if fit != "yes":
                 return (
                     "Not done: their answer says more than yes (%s). Save what they said as a note of "
@@ -13647,8 +15753,12 @@ def review(mem, a, chat):
                 fact=fact,
                 replaces=[n["id"]],
                 chat=chat,
-                asked=n["text"],
+                asked=asked,
             )["say"]
+        if n in maybe:
+            for i in [i for i in lost if lost[i] == n["id"]]:
+                mem.not_missing({"id": i})
+            return "It stays as it is, an agent's note: " + headline(n, 200)
         mem.add_file(
             about,
             {
@@ -13663,7 +15773,7 @@ def review(mem, a, chat):
         )
         write_pages(mem.root)
         return "Laid to rest: " + headline(n, 200)
-    if not w:
+    if not w and not maybe:
         return "Nothing is waiting for the owner's word."
     out = [
         "%d thing%s saved in version 5 and never put in force. %s part of "
@@ -13677,7 +15787,7 @@ def review(mem, a, chat):
             "It is" if len(w) == 1 else "They are",
             engine_command(),
         )
-    ]
+    ][: len(w)]
     for n in w:
         now = mem.current_on(n["about"])
         out.append(
@@ -13689,6 +15799,17 @@ def review(mem, a, chat):
                 " | ".join(harmless(headline(x, 160)) for x in now) or "nothing",
             )
         )
+    if maybe:
+        out.append(
+            "%d note%s here may be the owner's own words. An older version of this memory took them for an agent's "
+            "when somebody opened the file, and nothing shows any more whose they were. Read them each one, ask if it's "
+            'theirs, and settle it with their own answer: `%s review yes <name> "<what they typed>"` makes it theirs, '
+            "with --rule for how they always want things done, and `review no` leaves it as it is."
+            % (len(maybe), "" if len(maybe) == 1 else "s", engine_command())
+        )
+        out += [
+            "- %s, %s: %s" % (n["id"], shown_day(n), harmless(re.sub(r"\s+", " ", n["text"]))) for n in maybe
+        ]
     return "\n".join(out)
 
 
@@ -13744,6 +15865,10 @@ def found_notes(mem, asked, older=False):
             lines.append("### " + x + (" (and, from above: %s)" % ", ".join(above[:5]) if above else ""))
         if not found and not above:
             lines.append("Nothing matches. Try other words for it, or `topics`.")
+            want = set(terms(x))
+            for n in mem.only_in_the_second_copy() if want else ():
+                if want <= set(terms(n["about"].replace(".", " ") + " " + n["text"])):
+                    lines.append("- Only %s: %s" % (mem.where_it_is(n), show_note(n, 320)[2:]))
         for _, _, n, lead in found:
             lines.append("- " + lead + show_note(n, 320)[2:])
             shown.add(n["id"])
@@ -13765,6 +15890,7 @@ def save_command(mem, args, chat):
         "waits": take_option(args, "--waits"),
         "from": take_option(args, "--from"),
         "replaces": take_option(args, "--replaces"),
+        "question": take_option(args, "--question"),
         "rule": yes_no_option(args, "--rule"),
         "fact": yes_no_option(args, "--fact"),
         "done": take_option(args, "--done", flag=True),
@@ -13779,7 +15905,7 @@ def save_command(mem, args, chat):
             given[name] = yes_no.get(head.get(name), given[name])
         for name in ("done", "outside"):
             given[name] = given[name] or head.get(name) == "yes"
-        for name in ("never", "until", "starts", "waits", "from", "replaces", "about"):
+        for name in ("never", "until", "starts", "waits", "from", "replaces", "about", "question"):
             given[name] = given[name] or head.get(name, "")
     if unknown_option(args):
         print(unknown_option(args))
@@ -14117,11 +16243,14 @@ def main(args):
             import errno
 
             # shut out, which a Mac calls "not permitted" and Linux "read-only file system"
-            shut, where = isinstance(why, PermissionError) or why.errno == errno.EROFS, str(why.filename or "")
+            shut, where = isinstance(why, PermissionError) or why.errno == errno.EROFS, str(
+                why.filename or ""
+            )
             if not (shut and where and (is_inside(where, HOME) or is_inside(HOME, where))):
                 raise
             print(
-                NOTHING_CHANGED + "This has to write in the owner's own folder, %s, and a command typed here isn't let in. "
+                NOTHING_CHANGED
+                + "This has to write in the owner's own folder, %s, and a command typed here isn't let in. "
                 "Ask for the right to run the same line outside of that." % HOME.replace("\\", "/")
             )
             return 1
