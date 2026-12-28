@@ -28,7 +28,7 @@ The first two copy the program into `BIMRI_HOME` themselves, so they can be run 
 
 Set up this way, nothing outside `<home>/.bimri` and `BIMRI_HOME` is touched. No app gets hooks, CLAUDE.md and AGENTS.md stay as they are, and a BIMRI the owner has on the same computer for something else never meets this one. So three things are yours:
 
-1. **The pages.** Put `.bimri/page.md` and `.bimri/now.md` in front of the agent at the start of every chat: `@.bimri/page.md` and `@.bimri/now.md` in CLAUDE.md, and a line to read both in AGENTS.md.
+1. **The pages.** Put `.bimri/page.md` and `.bimri/now.md` in front of the agent at the start of every chat: `@.bimri/page.md` and `@.bimri/now.md` in CLAUDE.md, and a line to read both in AGENTS.md. In Claude Code the `@` lines only load by themselves in a chat opened in the home itself, so for one opened in a folder further in, CLAUDE.md needs a sentence of your own that has the agent open both pages.
 2. **The hooks.** From your own hook, pass the app's JSON on as it came, and hand what comes back to the app as it stands. Nothing coming back is the usual answer. The exit code is always 0.
 
    | When | Run |

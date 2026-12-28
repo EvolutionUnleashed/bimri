@@ -198,6 +198,259 @@ def git():
     check("a git worktree is left alone", r.startswith("Set up") and os.path.isfile(b.folder + "/.git"), r)
 
 
+def inner_folders():
+    """A folder inside the project. Claude Code reads the CLAUDE.md above it there, but neither the pages nor the hooks."""
+    b = Computer("inner", project="agency")
+    lines = lambda folder=b.folder, f="CLAUDE.md": read(os.path.join(folder, f))
+    where = "opened in a folder inside this one"
+    was = lines()
+    check("a chat further in is told where the memory is", was.count(where) == 1, was)
+    check("only in Claude Code, the one app that needs it", where not in lines(f="AGENTS.md"))
+    b.run("setup")
+    check("setting up again changes nothing", lines() == was, lines())
+    old = "\n".join(x for x in was.split("\n") if where not in x)  # as version 6.1 left it
+    write(os.path.join(b.folder, "CLAUDE.md"), old)
+    new = os.path.join(b.folder, "clients", "new")
+    os.makedirs(new)
+    r = b.run("setup", cwd=new)
+    check("what was set up earlier is set up again first", "in that folder first" in r and b.folder in r, r)
+    beside = b.folder_beside("bakery")
+    r = b.run("setup", cwd=beside).partition("Run this once in each")[2]
+    check(
+        "setting up elsewhere names that folder, and only that one", "/agency." in r and "bakery" not in r, r
+    )
+    b.run("setup")
+    check("then the sentence is there", lines() == was, lines())
+    r = b.run("setup", cwd=beside) + b.run("setup", cwd=new)
+    check("and nobody is sent there any more", "earlier version" not in r, r)
+    b.run("setup", "--undo")
+    check("undo takes the sentence out", not os.path.exists(os.path.join(b.folder, "CLAUDE.md")))
+
+
+def record_of(b, folder, chat, *typed, **more):
+    """What Claude Code itself writes down of a chat. In a folder further in no hook runs, so this is all there is of it."""
+    name = re.sub(r"[^A-Za-z0-9]", "-", unicodedata.normalize("NFC", os.path.realpath(folder)))
+    now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
+    line = lambda t: dict(
+        dict(type="user", cwd=folder, sessionId=chat, entrypoint="cli", timestamp=now),
+        message=dict(role="user", content=t),
+        **more
+    )
+    lines = [json.dumps(line(t), separators=(",", ":")) for t in typed]
+    return write(os.path.join(b.claude, "projects", name, chat + ".jsonl"), "\n".join(lines) + "\n")
+
+
+def left_from_further_in():
+    """One memory in the work folder, and a folder in there for each client. No hook runs in a chat opened in one of those,
+    so its note waits until anything else runs. Whoever that is, what the owner typed in there is theirs."""
+    b = Computer("left", project="agency")
+    mill, cafe = (os.path.join(b.folder, "clients", x) for x in ("mill", "caf\u00e9"))
+    os.makedirs(mill)
+    os.makedirs(cafe)
+    b.start("top")
+    b.say("top", "Good morning, what is there to do today?")
+    whose = lambda about: [(n["said"], n["kind"], n["quote"]) for n in b.memory()[1].current_on(about)]
+
+    def leave(about, words, typed=None, folder=mill, chat="", **more):
+        """A chat in a client's folder writes a note: nothing runs there."""
+        record_of(b, folder, chat or "in-" + about, "Hello", typed or words, **more)
+        write(b.waiting(about + ".md"), "%s\n> %s\nrule: yes\n" % (words, words))
+
+    bash = lambda chat, **k: b.hook(
+        "wrote", dict({"session_id": chat, "tool_name": "Bash", "tool_input": {"command": "git status"}}, **k)
+    )
+    ways = {
+        "a command": lambda: b.run("find", "mill", chat="top"),
+        "a command nobody knows the chat of": lambda: b.run("find", "mill"),
+        "a shell command": lambda: bash("top"),
+        "a helper's": lambda: bash("top", agent_id="a1", agent_type="general-purpose"),
+        "the end of a turn": lambda: b.hook("said", {"session_id": "top", "last_assistant_message": "Done."}),
+        "a scheduled job": lambda: b.run(
+            "find", "mill", chat="job", CLAUDE_CODE_ENTRYPOINT="sdk-cli", BIMRI_TYPED=""
+        ),
+    }
+    for i, (who, files) in enumerate(ways.items()):
+        words = "Never ring the mill before %d in the morning." % (i + 7)
+        leave("mill.ring%d" % i, words)
+        r = files()
+        check("%s files it: still their rule" % who, whose("mill.ring%d" % i) == [("owner", "rule", words)], r)
+    for who, files in (("a new chat", lambda: b.start("new")), ("a message", lambda: b.say("top", "And now?"))):
+        words = "Always send %s to the mill by post." % who
+        leave("mill.post", words)
+        os.utime(b.waiting("mill.post.md"), (time.time() - 9,) * 2)  # the newest are left to whoever is writing them
+        r = files()
+        check("%s files it: theirs too" % who, ("owner", "rule", words) in whose("mill.post"), r)
+    words = "The caf\u00e9 never wants an invoice on a Friday."
+    leave("cafe.friday", words, folder=cafe)
+    r = b.run("find", "invoice", chat="top")
+    check("a folder with an accent", whose("cafe.friday") == [("owner", "rule", words)], r)
+
+    # what nobody typed there stays the agent's
+    words = "Always call the mill by its first name."
+    leave("mill.name", words, typed="Call the mill, will you?")
+    r = b.run("find", "mill", chat="top")
+    check("other words than they typed aren't theirs", whose("mill.name")[0][0] == "agent", r)
+    for i, more in enumerate((dict(entrypoint="sdk-cli"), dict(origin={"kind": "session"}), dict(isMeta=True))):
+        words = "Always copy the bookkeeper in on letter %d to the mill." % i
+        leave("mill.copy%d" % i, words, **more)
+        r = b.run("find", "mill", chat="top")
+        check("nor what a program put in there: %s" % more, whose("mill.copy%d" % i)[0][0] == "agent", r)
+
+    # a client who is kept apart, a project beside this one, and a chat of days ago
+    apart = os.path.join(b.folder, "clients", "bank")
+    os.makedirs(apart)
+    b.run("setup", "--own", cwd=apart)
+    beside = os.path.join(b.base, "agency-two")
+    os.makedirs(beside)
+    for i, (who, folder, days) in enumerate(
+        (("a client kept apart", apart, 0), ("a folder beside", beside, 0), ("a chat of last week", mill, 7))
+    ):
+        words = "Never tell anybody about loan number %d." % (i + 40)
+        p = record_of(b, folder, "far-%d" % i, "Hello", words)
+        os.utime(p, (time.time() - days * 86400,) * 2)
+        write(b.waiting("loan%d.md" % i), "%s\n> %s\nrule: yes\n" % (words, words))
+        r = b.run("find", "loan", chat="top")
+        check("%s isn't looked into" % who, whose("loan%d" % i)[0][0] == "agent", r)
+
+    # an answer there, with its question in the same record
+    p = record_of(b, mill, "answers", "Hello")
+    asked = "Shall I remember that the mill never pays by card?"
+    say = lambda kind, t: json.dumps(
+        dict(
+            type=kind,
+            cwd=mill,
+            entrypoint="cli",
+            timestamp=time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime()),
+            message=dict(role=kind, content=[dict(type="text", text=t)]),
+        ),
+        separators=(",", ":"),
+    )
+    with open(p, "a", encoding="utf-8") as f:
+        f.write(say("assistant", asked) + "\n" + say("user", "Yes please, do that for the mill.") + "\n")
+    write(
+        b.waiting("mill.card.md"), "The mill never pays by card.\n> Yes please, do that for the mill.\nrule: yes\n"
+    )
+    r = b.run("find", "card", chat="top")
+    n = b.memory()[1].current_on("mill.card")[0]
+    check("a yes in there answers the question asked in there", n["said"] == "owner" and "card" in n["text"], r)
+
+
+def shut_out(folder):
+    """What Claude Code is told to leave out of the chats in this folder."""
+    p = os.path.join(folder, ".claude", "settings.local.json")
+    return json.loads(read(p)).get("claudeMdExcludes") if os.path.isfile(p) else None
+
+
+def kept_apart():
+    """A client's folder with a memory of its own: nothing from the folder above it comes in, whatever the owner answers
+    when Claude Code asks about the files that folder's CLAUDE.md names."""
+    b = Computer("apart", project="Agency (new) [x] caf\u00e9")
+    client = os.path.join(b.folder, "clients", "mill")
+    os.makedirs(client)
+    page = lambda folder, name="page": os.path.join(folder, ".bimri", name + ".md").replace("\\", "/")
+    # a star in there stands for anything but a slash
+    like = lambda x: re.escape(x).replace(r"\*", "[^/]*").replace(r"\?", "[^/]")
+    fits = lambda rules, p: any(re.fullmatch(like(x), p) for x in rules)
+    # a Mac's folder for passing things has two names, and either will do
+    shuts = lambda rules, p: fits(rules, p) or fits(rules, os.path.realpath(p).replace("\\", "/"))
+    check("a folder with nothing above it shuts nothing out", shut_out(b.folder) is None, shut_out(b.folder))
+    mine = json.dumps({"claudeMdExcludes": ["**/old/CLAUDE.md"]}, indent=2) + "\n"
+    write(os.path.join(client, ".claude", "settings.local.json"), mine)
+    r = b.run("setup", "--own", cwd=client)
+    check(
+        "the answer says from which one it is kept apart",
+        "kept apart from the one in" in r and "caf\u00e9:" in r,
+        r,
+    )
+    names = "kept apart from this one, for a client for instance: `clients/mill`."
+    check(
+        "the page above names the folder at once", names in read(page(b.folder)), read(page(b.folder))[:900]
+    )
+    rules = shut_out(client)
+    check("the owner's own line stays", rules[0] == "**/old/CLAUDE.md" and len(rules) == 3, rules)
+    check(
+        "both pages above are shut out",
+        shuts(rules, page(b.folder)) and shuts(rules, page(b.folder, "now")),
+        rules,
+    )
+    check("its own are not", not shuts(rules, page(client)) and not shuts(rules, page(client, "now")), rules)
+    check(
+        "nor the owner's words above",
+        not shuts(rules, os.path.join(b.folder, "CLAUDE.md").replace("\\", "/")),
+    )
+    check("no letter in there means something else", not re.search(r"[^ -~]|[()\[\]{}!]", rules[1]), rules)
+    b.run("setup", "--own", cwd=client)
+    check("set up again: no line twice", shut_out(client) == rules, shut_out(client))
+    b.run("save", "fee", "The mill pays 500 a month.", cwd=client)
+    b.run("save", "vans", "We have two vans.")
+    told = "It is for chats opened in this folder"
+    pages = [read(page(client, x)) for x in ("page", "now")]
+    check(
+        "both its pages say whom they are for", all(told in x.split("\n")[1] for x in pages), pages[0][:900]
+    )
+    check("those above don't", told not in read(page(b.folder)) + read(page(b.folder, "now")))
+    m = load(b.home, b.claude, b.codex)
+    mem = m.Memory(client)
+    check(
+        "nor what a chat opened in there is handed",
+        told not in m.page_text(mem) and "500" in m.page_text(mem),
+    )
+    check(
+        "and nobody takes it for a note",
+        [n["about"] for n in mem.live] == ["fee"],
+        [n["about"] for n in mem.live],
+    )
+    deeper = os.path.join(client, "archive")
+    os.makedirs(deeper)
+    b.run("setup", "--own", cwd=deeper)
+    r = shut_out(deeper)
+    check(
+        "two folders above: four pages",
+        len(r) == 4 and shuts(r, page(client)) and shuts(r, page(b.folder)),
+        r,
+    )
+    check("still not its own", not shuts(r, page(deeper)), r)
+    b.run("setup", "--undo", cwd=client)
+    check(
+        "undo leaves the owner's settings as they were", read(client + "/.claude/settings.local.json") == mine
+    )
+    r = read(page(b.folder))
+    check(
+        "and the page above names only the one that's left",
+        "for instance: `clients/mill/archive`." in r,
+        r[:900],
+    )
+
+    b = Computer("apart2", project="work/mill")  # the client's folder had its memory before the one above it
+    above = os.path.dirname(b.folder)
+    settings = os.path.join(b.folder, ".claude", "settings.local.json")
+    check("nothing above yet", shut_out(b.folder) is None)
+    b.start("a")
+    b.run("setup", cwd=above)
+    check("and none of its own above either", shut_out(above) is None, shut_out(above))
+    b.start("b")
+    r = shut_out(b.folder) or []
+    check("the next chat that opens puts them in", len(r) == 2 and shuts(r, page(above)), r)
+    b.run("save", "fee", "The mill pays 500 a month.")
+    check("and the pages say it from the next note on", "kept apart" in b.page(), b.page()[:600])
+    was = read(settings)
+    os.utime(settings, (time.time() - 900,) * 2)
+    stamp = os.stat(settings).st_mtime_ns
+    b.start("c")
+    check(
+        "once: the one after it writes nothing",
+        os.stat(settings).st_mtime_ns == stamp and read(settings) == was,
+    )
+    b.run("setup", "--undo", cwd=above)
+    b.start("d")
+    check("and they go again with the memory above", shut_out(b.folder) is None, shut_out(b.folder))
+    b.run("save", "fee", "The mill pays 600 a month.")
+    check("and so does the line", "kept apart" not in b.page() and "600" in b.page(), b.page()[:600])
+    m = load(b.home, b.claude, b.codex)
+    m.find_project = lambda *a: b.folder  # at the top of a drive the folder above is the folder itself
+    check("a memory at the top of a drive never shuts itself out", m.pages_above(b.folder) == [])
+
+
 def versions():
     """Newer replaces older, never the other way round, and only the published file gets in."""
     b = Computer("versions")
@@ -473,6 +726,9 @@ GROUPS = [
     network,
     far_away,
     git,
+    inner_folders,
+    left_from_further_in,
+    kept_apart,
     versions,
     together,
     failing,

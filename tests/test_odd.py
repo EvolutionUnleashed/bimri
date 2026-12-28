@@ -172,10 +172,10 @@ def odd():
         first.setdefault(what, how)
 
     def note(i, said, text):
-        raw = "---\nsaid: %s\nwhen: 2026-12-20T10:00:00+07:00\nreplaces: nothing\n---\n%s\n\n> %s\n"
-        return dict(
-            {"cut": (), "struck": ()}, **m.parse_note(raw % (said, text, text), "x/%02d-aaaa" % i, "x")
-        )
+        head = dict(said=said, when="2026-12-20T10:00:00+07:00", replaces="nothing")
+        n = m.parse_note(m.note_file_text(head, text, text), "x/%02d-aaaa" % i, "x")
+        assert n["said"] == said
+        return dict({"cut": (), "struck": ()}, **n)
 
     for _ in range(many):
         old = [p.sentence() for _ in range(p.pick(1, 1, 1, 2))]

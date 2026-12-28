@@ -2,6 +2,7 @@
 mistake, a Python that is gone."""
 import contextlib
 import datetime
+import glob
 import json
 import os
 import re
@@ -11,7 +12,7 @@ import sys
 import threading
 import time
 
-from helpers import ENGINE, TODAY, WINDOWS, Closed, Computer, check, in_days, main, pages, wipe, write
+from helpers import ENGINE, TODAY, WINDOWS, Closed, Computer, check, in_days, main, pages, read, wipe, write
 
 
 def late():
@@ -156,11 +157,27 @@ def names():
     b.say("c", "The big box costs 21 now.")
     b.say("c", "Send the order when Marta replies.")
     b.run("save", "big.box", "The big box costs 18.")
-    r = b.drop("c", "big.box", "The big box costs 21.\n> The big box costs 21 now.\n**replaces:** The big box costs 18.\n")
-    check("what is over, in bold letters", "costs 18" not in b.page() and "costs 21" in b.page() and "**" not in b.page(), r)
-    r = b.drop("c", "order", "Send the order when Marta replies.\n> Send the order when Marta replies.\n**Waits:** Marta replies\n")
+    r = b.drop(
+        "c",
+        "big.box",
+        "The big box costs 21.\n> The big box costs 21 now.\n**replaces:** The big box costs 18.\n",
+    )
+    check(
+        "what is over, in bold letters",
+        "costs 18" not in b.page() and "costs 21" in b.page() and "**" not in b.page(),
+        r,
+    )
+    r = b.drop(
+        "c",
+        "order",
+        "Send the order when Marta replies.\n> Send the order when Marta replies.\n**Waits:** Marta replies\n",
+    )
     n = [n for n in b.live().values() if n["about"] == "order"]
-    check("and what something waits for", n and n[0]["waits"] == "Marta replies" and "**" not in n[0]["text"], (r, n))
+    check(
+        "and what something waits for",
+        n and n[0]["waits"] == "Marta replies" and "**" not in n[0]["text"],
+        (r, n),
+    )
     b.run("save", "x.done", "Call the printer.", chat="c")
     r = b.drop("c", "x.done", "Call the printer.\ndone: yes")
     check("the same words with done: yes", "Call the printer" not in b.page(), r)
@@ -218,7 +235,11 @@ def taken():
     with still_writing(p):
         r = b.hook(
             "wrote",
-            {"session_id": "c", "tool_name": "Bash", "tool_input": {"command": "cat > .bimri/in/mine.md <<EOF"}},
+            {
+                "session_id": "c",
+                "tool_name": "Bash",
+                "tool_input": {"command": "cat > .bimri/in/mine.md <<EOF"},
+            },
         )
     check(
         "a shell save files its own file and leaves another chat's alone",
@@ -353,7 +374,11 @@ def folder():
         },
         project=c,
     )
-    check("a client's note never lands in the agency's memory", "pays 650" not in x.page() and "pays 650" not in r, r)
+    check(
+        "a client's note never lands in the agency's memory",
+        "pays 650" not in x.page() and "pays 650" not in r,
+        r,
+    )
     y = Computer("two-projects", project="a")
     b_ = os.path.join(y.base, "b")
     os.makedirs(b_)
@@ -426,6 +451,83 @@ def gone_():
         "walrus" not in b.page() and not [h for h in b.holding("walrus") if "claude-config" not in h],
         b.holding("walrus"),
     )
+    # one whose file went away by accident is still in the second copy
+    for name, text in (
+        ("till.code", "The till code is heron nine."),
+        ("till.spare", "A spare till code is heron ten."),
+    ):
+        b.say("c", text)
+        b.drop("c", name, "%s\n> %s" % (text, text))
+        wipe(b.note(name))
+    b.start("d")
+    r = b.run("find", "till code heron nine")
+    check(
+        "a search says so when only the second copy has it", "bring-back" in r and "forget till.code" in r, r
+    )
+    r = b.run("forget", "till.code")
+    check(
+        "it takes the owner's own words, like any other of theirs",
+        "Not erased" in r and b.holding("heron nine"),
+        r,
+    )
+    b.say("d", "Forget the till code, please.")
+    r = b.run("forget", "till.code", "Forget the till code, please.", chat="d")
+    left = [h for h in b.holding("heron nine") if "claude-config" not in h]
+    check(
+        "and it's forgotten there as well", "Forgotten: 1 version of till.code" in r and not left, (r, left)
+    )
+    check("one that says the same is named", "till.spare" in r, r)
+    lost = glob.glob(os.path.join(b.home, "cache", "*", "missing.json"))[0]
+    was = read(lost)
+    write(lost, json.dumps([[n, at - 60 * 86400, f] for n, at, f in json.loads(was)]))
+    r = b.run("find", "till code heron ten")
+    check(
+        "after a month it can't be brought back, and nobody says it can",
+        "heron ten" in r and "bring-back" not in r,
+        r,
+    )
+    write(lost, was)
+    there = b.folder + " renamed"
+    os.rename(b.folder, there)
+    r = b.run("health", cwd=there)
+    check(
+        "a folder that got another name still knows what went missing",
+        "till.spare" in r and "bring-back" in r,
+        r,
+    )
+    os.rename(there, b.folder)
+    b.run("bring-back")
+    r = b.run("health")
+    check(
+        "it doesn't come back, and nobody misses it, while the other does",
+        [f for f in b.files() if "till." in f and "spare" not in f] == []
+        and "till.spare" in b.page()
+        and "gone" not in r,
+        (r, b.files()),
+    )
+    for text in ("The gate shuts at nine.", "The gate shuts at ten.", "The gate shuts at eleven."):
+        b.say("c", text)
+        b.drop("c", "gate", "%s\n> %s\nreplaces: all" % (text, text))
+    first = sorted(os.listdir(b.note("gate")))[0]
+    os.remove(b.note("gate", first))
+    b.start("e")
+    b.say("e", "Forget the earlier versions of the gate.")
+    r = b.run("forget", "gate", "Forget the earlier versions of the gate.", "--older", chat="e")
+    check(
+        "earlier versions go with the one whose file had gone, and the newest stays",
+        "2 versions" in r
+        and "eleven" in b.page()
+        and not [h for h in b.holding("gate shuts at nine") if "claude-config" not in h],
+        (r, b.holding("gate shuts at nine")),
+    )
+    p = b.note("gate", sorted(os.listdir(b.note("gate")))[-1])
+    write(p, read(p).replace("The gate shuts at eleven", "The gate shuts at midnight"))
+    r = b.run("find", "eleven")
+    check(
+        "what a note said before somebody changed its file is found too",
+        "changed by hand" in r and "at eleven" in r,
+        r,
+    )
     b2 = Computer("gone2")
     import unicodedata
 
@@ -475,7 +577,11 @@ def changed():
     p = b.page()
     check("a search and replace over the notes shows", "its file was changed later" in p, p)
     r = b.run("show", "nova.price")
-    check("and what it said before is kept", "Before its file was changed it said" in r and "stays at 397" in r, r)
+    check(
+        "and what it said before is kept",
+        "Before its file was changed it said" in r and "stays at 397" in r,
+        r,
+    )
     check(
         "health says it too",
         "nova.price" in b.run("health") and "Changed by hand" in b.run("health"),
@@ -492,6 +598,90 @@ def changed():
         write(b.note("odd%d" % i, "01-abcd.md"), "---\nsaid: agent\nwhen: %s\n---\nOdd date %d.\n" % (w, i))
     b.say("c", "next again")
     check("no date stops the memory", all("odd%d" % i in b.says() for i in range(5)), b.says().keys())
+
+
+def another_version():
+    """The program has been updated. What went missing before that can still be brought back, and what it knew about a
+    note it still knows."""
+    b = Computer("another")
+    b.start("c")
+    says = {
+        "box": "The gift box costs 18 pounds.",
+        "hours": "We open at eight.",
+        "flour": "Hodgson brings the flour.",
+        "nuts": "Never put nuts in the brownies.",
+    }
+    b.say("c", " ".join(says.values()))
+    for about, t in says.items():
+        b.drop("c", about, "%s\n> %s\n%s" % (t, t, "rule: yes" * (about == "nuts")))
+    first = {f: read(os.path.join(b.folder, f)) for f in b.files()}
+    of = lambda about: next(f for f in first if "/%s/" % about in f)
+    there = lambda about: os.path.join(b.folder, of(about))
+    cache = os.path.dirname(b.holding('"files"', os.path.join(b.home, "cache"))[0])
+    cache = os.path.join(b.base, cache)
+
+    def updated():
+        p = os.path.join(cache, "index.json")
+        write(p, json.dumps(dict(json.loads(read(p)), v="6.0.1")))
+
+    write(there("flour"), first[of("flour")].replace("Hodgson", "Hodgsons"))
+    wipe(b.note("box"))
+    b.run("health")
+    wipe(b.note("hours"))
+    updated()
+    r = b.run("health")
+    check("what went missing is still named, seen before the update or not", "box/" in r and "hours/" in r, r)
+    b.run("bring-back")
+    now = {f: read(os.path.join(b.folder, f)) for f in b.files()}
+    check(
+        "and comes back word for word",
+        set(now) == set(first) and all(now[f] == first[f] for f in first if "/flour/" not in f),
+        (sorted(now), sorted(first)),
+    )
+    r = b.run("show", "flour")
+    check("what a changed note said before is still known", "it said: Hodgson brings" in r, r)
+    # until 6.1.2, one of theirs that somebody had looked at just after it came was filed again as the agent's
+    os.remove(there("nuts"))
+    b.memory()[1].save("nuts", says["nuts"])
+    check("(an agent's now)", "nuts" not in b.run("rules") and len(b.files()) == len(first), b.run("rules"))
+    updated()
+    r = b.run("rules")
+    check(
+        "a rule of theirs that an older version took for the agent's is theirs again",
+        "nuts" in r and b.files() == sorted(first) and read(there("nuts")) == first[of("nuts")],
+        (r, b.files()),
+    )
+    check("and nothing is said to be missing", "gone" not in b.run("health"), b.run("health"))
+    p = os.path.join(cache, "missing.json")
+    os.remove(there("nuts"))
+    b.memory()[1].save("nuts", says["nuts"])
+    write(p, json.dumps([[n, at - 60 * 86400, f] for n, at, f in json.loads(read(p))]))
+    mine = next(b.note("nuts", x) for x in os.listdir(b.note("nuts")))
+    then = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=60)
+    write(mine, re.sub(r"(?m)^when: .*", "when: " + then.isoformat(), read(mine)))
+    b.run("health")
+    updated()
+    r = b.run("rules")
+    check(
+        "nor does it matter how much later the update comes",
+        "nuts" in r and b.files() == sorted(first),
+        (r, b.files()),
+    )
+    os.remove(there("nuts"))
+    b.run("health")
+    write(p, json.dumps([[n, at - 600, f] for n, at, f in json.loads(read(p))]))
+    b.memory()[1].save("nuts", says["nuts"])
+    updated()
+    check("one somebody deleted themselves stays away", "nuts" not in b.run("rules"), b.run("rules"))
+    write(p, json.dumps([[n, at - 40 * 86400, f] for n, at, f in json.loads(read(p))]))
+    updated()
+    b.run("health")
+    kept = read(os.path.join(cache, "copy.jsonl"))
+    check(
+        "and after a month its words aren't kept either",
+        "nuts/01" in kept and of("nuts").split("notes/")[1] not in kept and "18 pounds" in kept,
+        kept,
+    )
 
 
 def order():
@@ -828,7 +1018,7 @@ def chat():
     check("a long paste of unknown words is quick (%.1f s)" % s, quick)
 
 
-GROUPS = [late, names, taken, folder, gone_, changed, order, python_, owners, chat]
+GROUPS = [late, names, taken, folder, gone_, changed, another_version, order, python_, owners, chat]
 
 if __name__ == "__main__":
     main(GROUPS)

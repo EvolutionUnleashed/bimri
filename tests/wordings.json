@@ -151,7 +151,9 @@
     ["The order is every week.", "The order is weekly"],
     ["Two weeks' notice.", "Give two weeks notice"],
     ["The price has gone up to £45.", "We've put the price up to £45"],
-    ["Mrs Okafor's cake: 2 tiers, lemon.", "Mrs Okafor wants a two tier cake, lemon"]
+    ["Mrs Okafor's cake: 2 tiers, lemon.", "Mrs Okafor wants a two tier cake, lemon"],
+    ["Never sell the last rye loaves: put ten aside for the school, unless it's a holiday.", "never sell the last rye loaves. put ten aside for the school, unless it's a holiday, Tom has the dates"],
+    ["Never sell the display loaves; give them to the school at closing, except on Fridays.", "never sell the display loaves. give them to the school at closing, except on fridays, Tom knows why"]
   ],
   "says more": [
     ["Never write \"utilize\" for the owner.", "Swap 'utilize' for 'use', I sound like a robot."],
@@ -289,6 +291,9 @@
     ["Ready by the 4th (Jan 5, 2027). The second fitting is Tuesday.", "ready by the 4th, second fitting is tuesday"],
     ["Never open anything sent to customers without \"Dear valued customer\".", "I never want 'Dear valued customer' in anything we send out. Makes us sound like a bank."],
     ["No reminders about invoicing Wednesday to Thursday.", "don't remind me about invoicing Monday to Thursday"],
-    ["The venue is spelled Ashcombe, without an e.", "the venue is spelled Ashcombe, with an e"]
+    ["The venue is spelled Ashcombe, without an e.", "the venue is spelled Ashcombe, with an e"],
+    ["Never put ten rye loaves aside for the school unless it's a holiday.", "put ten rye loaves aside for the school, unless it's a holiday"],
+    ["Never give the display loaves to the school, except on Fridays.", "give the display loaves to the school, except on fridays"],
+    ["Never sell the last rye loaves: put ten aside for the school.", "never sell the last rye loaves. put ten aside for the school, unless it's a holiday"]
   ]
 }

@@ -39,7 +39,7 @@ One project folder, one owner, any number of agent chats in any app. What the ow
   .gitignore, .htaccess, README.txt
 ```
 
-CLAUDE.md gets two import lines, AGENTS.md one plain sentence. Claude Code's hooks are in the project's `.claude/settings.local.json`, and where there is a git repository one line in `.git/info/exclude` keeps that file out of it. `.bimri` has an ignore file of its own, so git never takes the memory along.
+CLAUDE.md gets two import lines and a short paragraph for a chat opened in a folder further in, AGENTS.md one plain sentence. Claude Code's hooks are in the project's `.claude/settings.local.json`, and where there is a git repository one line in `.git/info/exclude` keeps that file out of it. `.bimri` has an ignore file of its own, so git never takes the memory along.
 
 **No program in a project is ever run on the owner's computer.** A project that came from somebody else can't start anything through BIMRI. Two files may lie in a project all the same. `bimri-engine.py`, left by a move from version 5, is 500 bytes that pass version 5's old commands on to the program in the owner's folder. `.bimri/bimri.py` is a copy for Claude Cowork, whose small Linux machine sees the project and nothing else of the computer. Only that machine runs it.
 
@@ -55,6 +55,7 @@ replaces: nothing
 kind: rule
 chat: c
 sum: 3b31cd32
+who: 267a2a2f
 ---
 Write the month out in full in every date.
 
@@ -63,9 +64,9 @@ Write the month out in full in every date.
 
 And what every chat after that starts with: `- Write the month out in full in every date. (dates/01-pa98)`
 
-Header lines (`said`, `when`, `typed`, `replaces`, `over`, `under`, `kind`, `starts`, `until`, `waits`, `never`, `asked`, `wording`, `from`, `came`, `chat`, `sum`), the text, and the owner's exact words under `>`. A note is never edited. A newer one replaces it, or a part of it, and says which. What is current follows from that and never from a clock, so a computer whose clock is wrong can't bury anything.
+Header lines (`said`, `when`, `typed`, `replaces`, `over`, `under`, `kind`, `starts`, `until`, `waits`, `never`, `asked`, `wording`, `from`, `came`, `chat`, `sum`, `who`), the text, and the owner's exact words under `>`. A note is never edited. A newer one replaces it, or a part of it, and says which. What is current follows from that and never from a clock, so a computer whose clock is wrong can't bury anything.
 
-- **Whose word it is**, four levels: from outside < an agent < the owner, as an app reported it < the owner, seen being typed.
+- **Whose word it is**, four levels: from outside < an agent < the owner, as an app reported it < the owner, seen being typed. The program puts two marks on a note when it files it: `sum`, a number over the words, and `who`, a number over the name and `sum`. The owner's name counts only with those and with their words under `>`, so a file that was put there by hand without them is an agent's note, whatever its top says, and `health` names it. (A note from before 6.1.2 has no `who`, one from version 5 has `came` in place of their words, and both keep their standing.)
 - **Three kinds:** rules (how they want things done), facts (what stays true), and everything else.
 - **A newer word ends only what it plainly ends.** Everything the owner said on a subject stands until it is over, and words alone rarely show that it is: "never use the word package" doesn't end "never use the word cheap". By itself the program ends what is said again, what is the same but for an amount, a time or a day ("the large box is 26", and now 28), another answer to a question that has only one ("the next thing to push is"), and what they allow again. Anything else the agent has to name, in the old words: `replaces: Janet is the contact`. Exactly those words are struck, the rest of the sentence stands, and the page shows the gap as "[changed since]". Every save is answered with what still stands beside it. `tests/changes.json` holds what this is measured on: 160 pairs of an older and a newer line, and not one of the 80 that still hold is lost.
 - **Agents like to write an old line again with one thing changed.** That is the owner's word when each part of it is what stood there, what they say now, or what stood there with the amount or the day in it that they say now. That every word of it was said somewhere isn't enough: "send the list to Green's" can't come from "send the list out" and "Green's do our eggs". Then only what is new is saved, or their own words are, and what the agent's version says again stays in force. Where one word gave way to another, "a vanilla cake" for "a chocolate cake", only that word is struck. An old message quoted along with the new one counts as old: it isn't said again by that.
@@ -82,9 +83,9 @@ Every start of a chat and every command looks through all the folders, which tak
 
 ## Saving
 
-The agent writes a small file into `.bimri/in/` with its ordinary file tool. A hook files it at once and answers with what was saved and what it replaced. The next message, the next chat and every command also file whatever is waiting, so a crash or an app without hooks loses nothing. Nothing is refused for its length, its format or its order.
+The agent writes a small file into `.bimri/in/` with its ordinary file tool. A hook files it at once and answers with what was saved and what it replaced. The next message, the next chat and every command also file whatever is waiting, so a crash or an app without hooks loses nothing. Whichever of them files a note, whose word it is goes by the chat it was typed in, as far as the hooks or the app's own record of that chat show it. Nothing is refused for its length, its format or its order.
 
-**Did the owner say it, and does the note say what they said?** The quoted line has to be one unbroken run of words typed in this project. Then the wording is compared, statement by statement: do against don't, amounts with their units, dates and weekdays (a date the agent worked out from "next Thursday" counts when it is that Thursday), words that rule each other out such as before and after, names, conditions, who it applies to, anything extra. Where the agent's version says something else, the page shows the owner's own words, and those are never wrong. This is a plain comparison of words. It can't judge meaning, and it doesn't try to. `tests/wordings.json` holds what it is measured on: 200 notes agents really wrote, and 80 that got something wrong.
+**Did the owner say it, and does the note say what they said?** The quoted line has to be one unbroken run of words typed in this project. Then the wording is compared, statement by statement: do against don't, amounts with their units, dates and weekdays (a date the agent worked out from "next Thursday" counts when it is that Thursday), words that rule each other out such as before and after, names, conditions, who it applies to, anything extra. A short answer counts for what it answers. After a plain yes the note is held against the question, as if the owner had typed the question: one other word, a part left out or two names changed round is enough for the question to be kept instead. A yes to a job ("Shall I answer that mail?") makes no rule of what the mail says. The question comes from the app's own record of the chat. Cursor, Cowork, OpenClaw and Hermes show none, so there the agent gives it (`question` in `save_note`, a line `question:` in the note it leaves, or `--question`), and the note counts as reported. Where the record does show a question, the agent's word for it is ignored. Where the agent's version says something else, the page shows the owner's own words, and those are never wrong. A short answer is shown with its question: They said "yes" to: "Shall I remember that bread is never sold after six?" Notes that an older version filed after a short answer are held against their question too, and their files stay as they are. This is a plain comparison of words. It can't judge meaning, and it doesn't try to. `tests/wordings.json` holds what it is measured on: 200 notes agents really wrote, and 80 that got something wrong.
 
 **One sentence with each message** says that something a chat tomorrow would need to know isn't saved until it is written down, and where. Without it, about three in ten rules said in passing were lost in our tests. Every word in it was measured: "even beside a question about something else" is there because a deadline mentioned on the way to a question was missed six times out of six without it, and kept seven times out of eight with it. `tests/live/saving.py` measures what gets saved, on messages a model wrote that knew nothing of BIMRI.
 
@@ -147,20 +148,22 @@ A product that comes as a folder of its own can bring the memory along and stand
 - A memory that came with a folder isn't adopted until the owner says it is theirs. If it isn't, everything in it is marked as from outside, whatever its notes say about themselves, and nothing of it is on the pages.
 - What an email or a website said can be saved, marked as from outside. The page has its name and never its words, because everything on the page reads as if the owner had said it.
 - A chat uses the memory of the project it was opened in, wherever its commands go.
+- The nearest memory counts. A folder inside a project can have its own, for a client for instance, and shares no notes with the one above. The page above names it and both its pages say whom they are for, so that an agent elsewhere leaves it alone, unless the owner asks for that very folder.
 - A deploy command that would take `.bimri` with it is stopped before it runs, with what to do instead: Cloudflare's, Vercel's, and any other with `deploy` in it that names the folder. Copying the folder to a server by hand isn't noticed. Copilot has no safe place to stop a command, so there the page says it.
 - An archive made in a chat is looked into. If a memory is inside, the agent is told to leave it out when it goes to anybody else. Nothing is blocked. Somebody who zips the folder by hand still takes the memory along.
-- An update has to read every memory on the computer the same way before it is let in, and the version before it is kept.
+- An update is let in only when it finds the same number of notes in every memory on the computer as the version before it, and the same number of them in force. The version before it is kept.
 
 ## What it doesn't do
 
 - It doesn't follow anybody to ordinary Claude or ChatGPT chats: those can't see a folder.
+- It does nothing by itself in a Claude Code chat that was opened in a folder inside the project, because no hook runs there. The agent opens the two pages and leaves its notes, and that is all. [apps.md](apps.md#claude-code) has more.
 - It doesn't share a memory between owners. Whoever gets a copy of the folder gets the memory.
 - It can't tell who is sitting at the keyboard. What is typed in the project counts as the owner's.
 - It can't take back what already left the computer, or what an app keeps in its own history.
 
 ## For scripts
 
-`health --json` gives the same facts as `health`, and the exit code is 1 when notes are missing, unread or unfiled, or the page can't be written. `changes 24` lists what was saved, changed or finished in the last day. Version 5's commands go on working after a move: each does what it says, or says that it didn't, with an exit code to match.
+`health --json` gives the same facts as `health`, and the exit code is 1 when notes are missing, unread or still waiting in `in/`, when a hook went wrong in the last three days, or when the page can't be written. `missing` holds only what `bring-back` can put back. Four lists beside it don't change the code: `no_copy_left` (gone, with no copy to bring back), `maybe_the_owners` (an older version may have taken the owner's name off it, and `review` settles it with them), `never_filed` (put there by hand in the owner's name, so it counts as an agent's) and `changed_by_hand`. `changes 24` lists what was saved, changed or finished in the last day. Version 5's commands go on working after a move: each does what it says, or says that it didn't, with an exit code to match.
 
 ## Tried and left out
 

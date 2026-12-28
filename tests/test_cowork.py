@@ -171,6 +171,26 @@ def using():
         never=["a snip"],
     )
     check("words they ruled out are kept as words", 'Ruled out from now on: "a snip"' in r, r)
+    yes = dict(
+        folder="shop", subject="bread", text="Bread is never sold after six.", owner_words="yes", kind="rule"
+    )
+    r = t.use("save_note", **yes)
+    check("a yes to nobody knows what is no rule of theirs", "kept as your note" in r and "question" in r, r)
+    r = t.use("save_note", question="Shall I remember that bread is never sold after six?", **yes)
+    said = lambda about: [(x["said"], x["kind"], x["text"]) for x in b.live().values() if x["about"] == about]
+    check(
+        "with the question it is, as reported",
+        said("bread") == [("reported", "rule", yes["text"])],
+        (said("bread"), r),
+    )
+    yes.update(subject="mill", text="Bills are always paid the same day.")
+    yes["text"] += '\nquestion: The mill writes: "Bills are always paid the same day." Shall I answer it?'
+    r = t.use("save_note", **yes)  # an app that still has the older list of tools
+    check(
+        "what they said yes to can stand in the text too, and a job is no rule",
+        said("mill") == [("agent", "", "Bills are always paid the same day.")],
+        (said("mill"), r),
+    )
     r = t.use(
         "check_writing",
         folder="shop",
@@ -398,27 +418,55 @@ def understanding():
     b = Computer("understanding", setup=False)
     t = Tools(b, b.folder)
     r = t.use("start_memory", folder="shop")
-    check("whoever starts a memory there hears that it looks back", "looks back over" in r and "patterns.md" in r, r)
-    check("and how that stops, in words an app with tools can use", "what: off" in r and "bimri.py patterns" not in r, r)
+    check(
+        "whoever starts a memory there hears that it looks back",
+        "looks back over" in r and "patterns.md" in r,
+        r,
+    )
+    check(
+        "and how that stops, in words an app with tools can use",
+        "what: off" in r and "bimri.py patterns" not in r,
+        r,
+    )
     r = t.use("read_memory", folder="shop")
     check("once", "looks back over" not in r, r[-900:])
-    r = t.use("how_we_work", folder="shop", what="reaction", asked="The sign", did="made it red", owner_words="Red is right!")
+    r = t.use(
+        "how_we_work",
+        folder="shop",
+        what="reaction",
+        asked="The sign",
+        did="made it red",
+        owner_words="Red is right!",
+    )
     check("what they say about a piece of work is kept", t.well and "Kept" in r, r)
     m, mem = b.memory()
     left, began = m.patterns_file(mem, "left.json"), time.time()
     one = json.loads(read(left))[0]
-    check("under the day it was, for want of a chat", one["chat"] == time.strftime("%Y-%m-%d", time.localtime(one["at"])), one)
+    check(
+        "under the day it was, for want of a chat",
+        one["chat"] == time.strftime("%Y-%m-%d", time.localtime(one["at"])),
+        one,
+    )
 
     def said(days, words, did="made a sign"):
         with patch.object(m.time, "time", lambda: began - days * DAY):
-            m.leave_reaction(mem, "asked: a line, please\ndid: %s\nsaid: %s" % (did, words), "cowork", "", "", b.folder)
+            m.leave_reaction(
+                mem, "asked: a line, please\ndid: %s\nsaid: %s" % (did, words), "cowork", "", "", b.folder
+            )
 
     def weeks_of_it(*days):
         """As if the last look back was ten days ago, and this is what has been left since."""
         os.remove(left)
         for i in range(20):
             said(9, "Fine, number %d." % i)
-        for d, words in zip(days, ("I only wanted one line.", "Why is there a story? It was only the price.", "A whole page. Just the day, please!")):
+        for d, words in zip(
+            days,
+            (
+                "I only wanted one line.",
+                "Why is there a story? It was only the price.",
+                "A whole page. Just the day, please!",
+            ),
+        ):
             said(d, words)
         m.change_patterns(mem, lambda st: st.update(last={"cowork": int(began) - 10 * DAY}, asked={}))
 
@@ -426,22 +474,34 @@ def understanding():
     weeks_of_it(8, 6, 4)
     r = t.use("read_memory", folder="shop")
     check("when there's enough to go on, a task is asked to look back", "what: look_back" in r, r[-900:])
-    check("openly: no agent is ever asked to keep that from the owner", "been told about that" in r and "mention it to them" not in r, r[-900:])
+    check(
+        "openly: no agent is ever asked to keep that from the owner",
+        "been told about that" in r and "mention it to them" not in r,
+        r[-900:],
+    )
     check("and no other task is asked meanwhile", not ask(), "")
     r = t.use("how_we_work", folder="shop", what="look_back")
-    check("it gets what they said", "I only wanted one line." in r and "Just the day, please!" in r, r[-1500:])
+    check(
+        "it gets what they said", "I only wanted one line." in r and "Just the day, please!" in r, r[-1500:]
+    )
     r = t.use("how_we_work", folder="shop", what="result", text=NEW_ONE % quotes())
     st = state_of(b)
     check("and what it makes of that goes in", t.well and "1 new" in r and len(st["patterns"]) == 1, (r, st))
     check("what was read is gone from there", json.loads(read(left)) == [], read(left))
     look, at = m.LookBack(mem, "cowork", tools=True), int(time.time())
-    leaves = lambda words: m.leave_reaction(mem, "asked: a line\ndid: made one\nsaid: " + words, "cowork", "", "", b.folder)
+    leaves = lambda words: m.leave_reaction(
+        mem, "asked: a line\ndid: made one\nsaid: " + words, "cowork", "", "", b.folder
+    )
     with patch.object(m.time, "time", lambda: at + 0.5):
         leaves("This one is read.")
         look.start("near")
         leaves("This one comes a moment later.")
         look.file("The order\n")
-    check("one that comes in that same second waits for the next", "moment later" in read(left) and "is read" not in read(left), read(left))
+    check(
+        "one that comes in that same second waits for the next",
+        "moment later" in read(left) and "is read" not in read(left),
+        read(left),
+    )
     r = t.use("read_memory", folder="shop")
     check("the next task has it in front of it", "I write a whole page" in r, r[-1200:])
 
@@ -449,7 +509,10 @@ def understanding():
     weeks_of_it(5, 5, 5)
     t.use("how_we_work", folder="shop", what="look_back")
     d = "%d %s" % ((lambda x: (x.tm_mday, time.strftime("%b", x)))(time.localtime(began - 5 * DAY)))
-    one_day = "; ".join('%s, made a sign, "%s"' % (d, x) for x in ("I only wanted one line", "It was only the price", "Just the day, please"))
+    one_day = "; ".join(
+        '%s, made a sign, "%s"' % (d, x)
+        for x in ("I only wanted one line", "It was only the price", "Just the day, please")
+    )
     r = t.use("how_we_work", folder="shop", what="result", text=NEW_ONE % one_day)
     check("one bad day makes no pattern there either", "two days" in r and not state_of(b)["patterns"], r)
 
@@ -457,17 +520,33 @@ def understanding():
     r = t.use("how_we_work", folder="shop", what="off here")
     check("they can switch it off for that folder", t.well and state_of(b)["off"] == [mem.id], r)
     check("and then none of it is there", SAME not in t.use("read_memory", folder="shop"), "")
-    r = t.use("how_we_work", folder="shop", what="reaction", asked="A sign", did="made one", owner_words="Too loud again.")
+    r = t.use(
+        "how_we_work",
+        folder="shop",
+        what="reaction",
+        asked="A sign",
+        did="made one",
+        owner_words="Too loud again.",
+    )
     check("and nothing more is kept", "switched off" in r and "Too loud" not in read(left), r)
     beside = b.folder_beside("bakery")
     os.remove(left)
-    m.leave_reaction(m.Memory(beside), "asked: a line\ndid: made one\nsaid: Ours is fine.", "cowork", "", "", beside)
+    m.leave_reaction(
+        m.Memory(beside), "asked: a line\ndid: made one\nsaid: Ours is fine.", "cowork", "", "", beside
+    )
     rows = json.loads(read(left))
-    write(left, json.dumps([dict(rows[0], words="Theirs is far too loud!", project=mem.id, folder=mem.root)] + rows))
+    write(
+        left,
+        json.dumps([dict(rows[0], words="Theirs is far too loud!", project=mem.id, folder=mem.root)] + rows),
+    )
     got = [x["words"] for x in m.gather(m.Memory(beside), state_of(b), "cowork", "near", int(time.time()))]
     check("nor what was left there before read from another folder", got == ["Ours is fine."], got)
     t.use("how_we_work", folder="shop", what="on here")
-    check("and on again", SAME in t.use("read_memory", folder="shop") and not state_of(b)["off"], state_of(b)["off"])
+    check(
+        "and on again",
+        SAME in t.use("read_memory", folder="shop") and not state_of(b)["off"],
+        state_of(b)["off"],
+    )
     r = t.use("how_we_work", folder="shop", what="off")
     check("or off everywhere", state_of(b)["off"] == ["all"] and "`how_we_work`" in r, r)
 
@@ -477,7 +556,11 @@ def understanding():
     patterns_on_it(b)
     b.memory()[0].change_patterns(b.memory()[1], lambda st: st.update(told=False))
     first, second = t.use("read_memory", folder="shop"), t.use("read_memory", folder="shop")
-    check("whoever has had it for a while hears it with the next task", "should hear it once" in first and "what: off" in first, first[-900:])
+    check(
+        "whoever has had it for a while hears it with the next task",
+        "should hear it once" in first and "what: off" in first,
+        first[-900:],
+    )
     check("and once as well", "should hear it once" not in second, second[-900:])
 
     # what it has come to understand is never in the way of the page itself
@@ -494,10 +577,18 @@ def understanding():
             since = time.time()
             r = t.use("read_memory", folder="shop")
         well = t.well and "Never call anything" in r and "what: " not in r[r.index("Never call") :]
-        check("while another agent changes its patterns, the page is there all the same (%s)" % told, well and time.time() - since < 25, r[-900:])  # it would wait a minute
+        check(
+            "while another agent changes its patterns, the page is there all the same (%s)" % told,
+            well and time.time() - since < 25,
+            r[-900:],
+        )  # it would wait a minute
         with patch.object(m, "OneAtATime", side_effect=PermissionError("not yours")):
             r = m.ToolCall("read_memory", {"folder": "shop"}, [b.folder]).run()[0]
-        check("also where nothing can be written (%s)" % told, "Never call anything" in r and "Nothing came of it" not in r, r[-900:])
+        check(
+            "also where nothing can be written (%s)" % told,
+            "Never call anything" in r and "Nothing came of it" not in r,
+            r[-900:],
+        )
     r = t.use("read_memory", folder="shop")
     check("and what waited is said then", "should hear it once" in r, r[-900:])
 
@@ -508,8 +599,14 @@ def each_its_own():
     b = Computer("each")
     m, mem = b.memory()
     left, job = (m.patterns_file(mem, x) for x in ("left.json", "job.json"))
-    cowork, claw, hermes = (Tools(b, b.folder, app=x) for x in ("local-agent-mode-BIMRI", "openclaw-bundle-mcp 2.1", "mcp"))
-    words = {cowork: "Too loud, says the baker.", claw: "Too long, says the clerk.", hermes: "Too red, says the painter."}
+    cowork, claw, hermes = (
+        Tools(b, b.folder, app=x) for x in ("local-agent-mode-BIMRI", "openclaw-bundle-mcp 2.1", "mcp")
+    )
+    words = {
+        cowork: "Too loud, says the baker.",
+        claw: "Too long, says the clerk.",
+        hermes: "Too red, says the painter.",
+    }
     for t, said in words.items():
         t.use("how_we_work", folder="shop", what="reaction", asked="A sign", did="made one", owner_words=said)
     got = {r["app"]: r["words"] for r in json.loads(read(left))}
@@ -518,9 +615,18 @@ def each_its_own():
     hello = hermes.request("initialize", protocolVersion="2025-06-18", clientInfo={"name": "Hermes 3"})
     asks = dict(folder="shop", what="reaction", asked="A sign", did="made one", owner_words="Fine.")
     Tools(b, b.folder).ask(hello, Tools(b).request("tools/call", name="how_we_work", arguments=asks))
-    check("also when it gives its name only once, at the start", json.loads(read(left))[-1]["app"] == "tools-hermes", read(left))
+    check(
+        "also when it gives its name only once, at the start",
+        json.loads(read(left))[-1]["app"] == "tools-hermes",
+        read(left),
+    )
 
-    names = {"": "cowork", "claude-ai": "cowork", "Gemini CLI/0.9": "tools-gemini-cli", "x" * 90: "tools-" + "x" * 40}
+    names = {
+        "": "cowork",
+        "claude-ai": "cowork",
+        "Gemini CLI/0.9": "tools-gemini-cli",
+        "x" * 90: "tools-" + "x" * 40,
+    }
     got = {x: m.app_with_tools(x) for x in names}
     check("whatever it calls itself makes one plain word", got == names, got)
     got = [m.app_with_tools(x) for x in ("\u9f99\u867e", "\u5c0f\u9f99", "\u9f99\u867e")]
@@ -532,28 +638,62 @@ def each_its_own():
     check("a look back reads what was typed in that app", words[hermes] in r, r[-900:])
     check("and nothing from another", not any(words[t] in r for t in (cowork, claw)), r[-900:])
     r = look(cowork) + look(cowork, part="1") + look(cowork, part="2")
-    check("while that goes on, no other app gets its words", "only for that one" in r and not any(x in r for x in words.values()), r)
+    check(
+        "while that goes on, no other app gets its words",
+        "only for that one" in r and not any(x in r for x in words.values()),
+        r,
+    )
     r = cowork.use("how_we_work", folder="shop", what="result", text=NEW_ONE % quotes())
     check("nor hands in a result for it", "Not filed" in r and json.loads(read(job))["app"] == "tools-mcp", r)
     os.remove(job)
-    m.change_patterns(mem, lambda st: st.update(asked=dict(app="claude", chat="c", at=int(time.time()), tries=1)))
+    m.change_patterns(
+        mem, lambda st: st.update(asked=dict(app="claude", chat="c", at=int(time.time()), tries=1))
+    )
     r = look(claw)
-    check("nor when another has just been asked for one", words[claw] in r and words[hermes] not in r, r[-900:])
+    check(
+        "nor when another has just been asked for one", words[claw] in r and words[hermes] not in r, r[-900:]
+    )
     rows = json.loads(read(left))
     write(left, json.dumps([{k: v for k, v in r.items() if k not in ("project", "folder")} for r in rows]))
     os.remove(job)
     r = look(cowork)
-    check("what 6.1.0 left doesn't say whose it is, so nobody gets it", words[cowork] not in r and "nothing to look back on" in r, r[-900:])
-    check("nor does it count, or a look back would be asked for time and again", m.replies_since(mem, "cowork") == 0 < len(json.loads(read(left))), "")
+    check(
+        "what 6.1.0 left doesn't say whose it is, so nobody gets it",
+        words[cowork] not in r and "nothing to look back on" in r,
+        r[-900:],
+    )
+    check(
+        "nor does it count, or a look back would be asked for time and again",
+        m.replies_since(mem, "cowork") == 0 < len(json.loads(read(left))),
+        "",
+    )
     b.start("known-1234", cwd=b.folder)
-    old = [dict(r, app="cursor", chat=c, words=c) for r, c in zip(json.loads(read(left)), ("known-1234", "nobody-knows"))]
+    old = [
+        dict(r, app="cursor", chat=c, words=c)
+        for r, c in zip(json.loads(read(left)), ("known-1234", "nobody-knows"))
+    ]
     write(left, json.dumps(old))
     got = [r["words"] for r in m.gather(mem, state_of(b), "cursor", "near", int(time.time()))]
-    check("where a hook knew the chat, it does", got == ["known-1234"] and m.replies_since(mem, "cursor") == 1, got)
+    check(
+        "where a hook knew the chat, it does",
+        got == ["known-1234"] and m.replies_since(mem, "cursor") == 1,
+        got,
+    )
     b.run("setup")
-    check("what is nobody's is gone from the disk with the next setup", [r["words"] for r in json.loads(read(left))] == ["known-1234"], read(left))
+    check(
+        "what is nobody's is gone from the disk with the next setup",
+        [r["words"] for r in json.loads(read(left))] == ["known-1234"],
+        read(left),
+    )
     write(left, json.dumps(old))
-    cowork.use("how_we_work", folder="shop", what="reaction", asked="A sign", did="made one", owner_words="Just right.")
+    cowork.use(
+        "how_we_work",
+        folder="shop",
+        what="reaction",
+        asked="A sign",
+        did="made one",
+        owner_words="Just right.",
+    )
     got = [r["words"] for r in json.loads(read(left))]
     check("or with the next one that's left", got == ["known-1234", "Just right."], got)
     nova = os.path.join(b.folder, "clients", "nova")
@@ -561,14 +701,30 @@ def each_its_own():
     os.makedirs(os.path.join(b.folder, "shop"))
     named = lambda name: m.ToolCall("how_we_work", {"folder": name}, []).its_folder(mem)
     mnt = "/sessions/one/mnt/shop"
-    names = {"": b.folder, "shop": b.folder, mnt: b.folder, mnt + "/clients/nova": nova, "shop/clients/nova": nova, "nova": nova, mnt + "/clients/gone": ""}
+    names = {
+        "": b.folder,
+        "shop": b.folder,
+        mnt: b.folder,
+        mnt + "/clients/nova": nova,
+        "shop/clients/nova": nova,
+        "nova": nova,
+        mnt + "/clients/gone": "",
+    }
     got = {x: named(x) for x in names}
     well = all(os.path.normpath(got[x][0] or "x") == os.path.normpath(names[x] or "x") for x in names)
-    check("the folder a task names is found on this computer", well and [bool(got[x][1]) for x in names] == [False] * 3 + [True] * 4, got)
+    check(
+        "the folder a task names is found on this computer",
+        well and [bool(got[x][1]) for x in names] == [False] * 3 + [True] * 4,
+        got,
+    )
     for name in (nova, mnt + "/clients/nova", "nova", mnt + "/shop", os.path.join(b.folder, "shop")):
         r = cowork.use("how_we_work", folder=name, what="off here")
         well = not cowork.well and "is part of" in r and not state_of(b)["off"]
-        check("switched off for a part of the project, it says so and changes nothing (%s)" % name[-11:], well, r)
+        check(
+            "switched off for a part of the project, it says so and changes nothing (%s)" % name[-11:],
+            well,
+            r,
+        )
     r = cowork.use("how_we_work", folder="/sessions/one/mnt/shop", what="off here")
     check("and for the project it does", cowork.well and state_of(b)["off"] == [mem.id], r)
 

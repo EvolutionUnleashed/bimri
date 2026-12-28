@@ -183,7 +183,8 @@ ONE_AT_A_TIME = threading.Lock()
 
 def load(folder, claude=None, codex=None):
     """The program itself, loaded for a check that has to look or reach inside. `folder`: its .bimri folder. It reads
-    where that is as it loads, so two live situations that run side by side may not load it in the same moment."""
+    where that is as it loads, so two live situations that run side by side may not load it in the same moment.
+    """
     base = os.path.dirname(folder)
     with ONE_AT_A_TIME:
         os.environ["BIMRI_HOME"] = folder
@@ -462,18 +463,32 @@ def day_month(day, how="%d %B"):
 
 
 def seed(
-    computer, about, text, said="owner", kind="", when=None, n=1, never="", until="", quote="", replaces=None
+    computer,
+    about,
+    text,
+    said="owner",
+    kind="",
+    when=None,
+    n=1,
+    never="",
+    until="",
+    quote="",
+    replaces=None,
+    **more,
 ):
     """A note that is there as if it had been saved long ago. Gives back its name."""
     name = "%02d-%s" % (n, "abcdefghjk"[n % 10] * 3)
-    head = ["said: " + said, "when: " + (when or in_days(-60).isoformat() + "T10:00:00+00:00")]
-    more = (("kind", kind), ("never", never), ("until", until), ("replaces", replaces))
-    head += ["%s: %s" % (k, v) for k, v in more if v]
-    write(
-        computer.note(about, name + ".md"),
-        "---\n%s\n---\n%s\n%s" % ("\n".join(head), text, "\n> %s\n" % quote if quote else ""),
-    )
+    head = dict(said=said, when=when or in_days(-60).isoformat() + "T10:00:00+00:00", replaces=replaces)
+    head.update(kind=kind, never=never, until=until, **more)
+    if not PROGRAM:
+        PROGRAM.append(load(computer.home, computer.claude, computer.codex))
+    # only the program files a note in the owner's name: with its seals, and their words underneath
+    quote = quote or (text if said in ("owner", "reported") else "")
+    write(computer.note(about, name + ".md"), PROGRAM[0].note_file_text(head, text, quote))
     return about + "/" + name
+
+
+PROGRAM = []
 
 
 # ---------------------------------------------------------------- counting
