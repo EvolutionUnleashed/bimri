@@ -33,7 +33,7 @@ In 6.0.1, one of the Codex situations, erasing a note, ran out of time at first 
 
 Cursor, Copilot, Antigravity and Cowork have only been checked against the shapes in this document so far, not in the apps themselves.
 
-**An app with MCP and no hooks** (OpenClaw, Hermes): `bimri.py serve <folder>` offers its tools over standard input and output, and a line in AGENTS.md has the agent call `read_memory` first. What the owner said counts as reported, not as seen being typed. What it understands about the two of them comes with `read_memory`, because nothing can be put beside a message. Tried with a stand-in, and not yet inside those apps.
+**An app with MCP and no hooks** (OpenClaw, Hermes): `bimri.py serve <folder>` offers its tools over standard input and output, and a line in AGENTS.md has the agent call `read_memory` first. What the owner said counts as reported, not as seen being typed. The patterns come with `read_memory`, because nothing can be put beside a message. Tried with a stand-in, and not yet inside those apps.
 
 ## What holds for all of them
 

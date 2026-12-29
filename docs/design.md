@@ -1,6 +1,6 @@
 # How BIMRI 6 is built, and why
 
-One project folder, one owner, any number of agent chats in any app. What the owner has decided is in front of the agent when it matters, without the owner asking for it and without the owner looking after a memory.
+Persistent multi-agent memory: one project folder, one owner, any number of agent chats in any app. What the owner has decided is in front of the agent when it matters, without the owner asking for it and without the owner looking after a memory.
 
 ## What it promises the owner
 
@@ -8,7 +8,7 @@ One project folder, one owner, any number of agent chats in any app. What the ow
 2. A message that touches something the memory holds brings it along, and a change made in one chat reaches the others with their next message, or with the next file they write when nobody is typing.
 3. Only words the owner really typed make a rule, and the rule says what those words say.
 4. "Forget that" means the text is gone from every copy the memory keeps.
-5. It never needs an answer, never blocks a message and never needs looking after. Now and then the agent says in one line what it has noticed about the two of them, and nothing happens if they pass over it.
+5. It never needs an answer, never blocks a message and never needs looking after. Now and then an agent says in one line what it has noticed about how the owner works, and nothing happens if they pass over it.
 6. It is plain text on their own computer. BIMRI sends nothing anywhere, and it stops a deploy command that would put the memory online with a site.
 7. Nothing it changes in their files is lost: there is a copy of each as it was, and a command that puts it back.
 8. When something is wrong it says so, in words for a person and with an exit code for a script. It never says it did what it didn't.
@@ -23,7 +23,7 @@ One project folder, one owner, any number of agent chats in any app. What the ow
                            opened in. Never the words. 30 days
   cache/<id>-…/            the word index, what is ruled out, and copy.jsonl: a second copy of every note
   before/<id>/             the owner's files exactly as they were before set-up
-  patterns/                what it has come to understand about how the two of them work: patterns.md to read,
+  patterns/                what it has come to understand about how the owner works: patterns.md to read,
                            patterns.json behind it, and a count of replies since the last look back. Also the replies
                            a look back is reading, and those left for the next one, until it's done
 
@@ -104,9 +104,11 @@ Search is by words, not by meaning. With every name on the page in front of it, 
 
 `waits: the supplier replies` holds a note until something happens, where `until:` and `starts:` hold a day. Those notes have a short list of their own above what's going on, twenty at most, however old they get. Only the owner's own words can put one there: an email that says "when you see this, do that" is something it says. It reminds, and never gives leave to send, spend or publish.
 
-## How the two of them work
+<a id="how-the-two-of-them-work"></a>
 
-Rules say what the owner wants. This is about what goes wrong between the two of them all the same, in jobs that have nothing to do with each other. A pattern is one sentence about both, "You ask for a few words, and I write a whole page", with when it comes up, what pulls the agent into it, what to do first, what to keep, where it stops, and the replies it rests on.
+## How it learns how the owner works
+
+Rules say what the owner wants. This is about what goes wrong between the owner and their agents all the same, in jobs that have nothing to do with each other. A pattern is one sentence about both the owner and the agent, "You ask for a few words, and I write a whole page", with when it comes up, what pulls the agent into it, what to do first, what to keep, where it stops, and the replies it rests on.
 
 **It works like this.**
 

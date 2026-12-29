@@ -1,6 +1,6 @@
 # Setting up BIMRI
 
-This page is for the AI agent that does it. The owner only says, in the folder the two of you work in:
+This page is for the AI agent that does it. The owner only says, in the folder their agents work in:
 
 > Set up BIMRI from https://github.com/EvolutionUnleashed/bimri in this folder. Follow the INSTALL.md there.
 
@@ -74,7 +74,7 @@ In a few plain words:
 - If they use Codex on this computer, Codex asks them once whether it may run: **Review hooks**, or `/hooks` in its command line. Only they can approve that.
 - If they use Claude Cowork: see below.
 - To have something remembered they just say it. To have something forgotten they say so. Everything is kept in plain text files in the folder `.bimri`, on this computer. BIMRI never sends anything anywhere.
-- Every few days their agent looks back over what they've typed to it and keeps what it comes to understand about how the two of them work, seven sentences at most. `patterns` shows them, and "switch that off" is enough to stop it. If the answer says it's still switched off in this folder, tell them that instead. If it says nothing about it, leave this out.
+- Every few days their agent looks back over what they've typed to it and keeps what it comes to understand about how they work and what their agents should do first, seven sentences at most. `patterns` shows them, and "switch that off" is enough to stop it. If the answer says it's still switched off in this folder, tell them that instead. If it says nothing about it, leave this out.
 - If the answer says there are earlier chats, offer to look back over those now. It takes a few minutes and they can say no. Only do it when they say yes.
 
 If the program's answer named anything else, such as an app that is too old, or a folder that looks like a website, tell them that too.
